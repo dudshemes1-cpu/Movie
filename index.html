@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 20)</title>
+<title>הספרייה שלי (גרסה 22)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -100,7 +100,7 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 19</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 22</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
@@ -279,31 +279,75 @@ async function titleViaProxies(urls) {
 
 const BAD_TITLE = /sign in|google accounts|access denied|just a moment|attention required|not found|התחברות/i;
 
-// YouTube title: official oEmbed, noembed and the page itself, all at once; first answer wins
+const evidenceCache = new Map();
+const ytCache = new Map();
+const ytId = u => {
+  const h = u.hostname.replace(/^www\./, "");
+  if (h === "youtu.be") return u.pathname.slice(1).split("/")[0];
+  const v = u.searchParams.get("v");
+  if (v) return v;
+  const m = u.pathname.match(/\/(?:shorts|embed|live|v)\/([\w-]{6,})/);
+  return m ? m[1] : "";
+};
+
+// Full video details from the official YouTube Data API (title, description, tags, length)
+async function youtubeInfo(u) {
+  const id = ytId(u);
+  if (!id) return null;
+  if (ytCache.has(id)) return ytCache.get(id);
+  try {
+    const qs = new URLSearchParams({ part: "snippet,contentDetails", id, key: getGKey() });
+    const r = await fetch("https://www.googleapis.com/youtube/v3/videos?" + qs);
+    if (r.ok) {
+      const it = ((await r.json()).items || [])[0];
+      if (it) {
+        const m = (it.contentDetails && it.contentDetails.duration || "").match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+        const info = {
+          title: it.snippet.title || "",
+          description: (it.snippet.description || "").slice(0, 4000),
+          tags: it.snippet.tags || [],
+          durationMin: m ? (+(m[1] || 0)) * 60 + (+(m[2] || 0)) + (+(m[3] || 0)) / 60 : null
+        };
+        ytCache.set(id, info);
+        return info;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+// Fallbacks when the official API is not available: several sources at once, two rounds
 async function youtubeTitle(u) {
   const enc = encodeURIComponent(u.href);
-  const viaJson = async url => {
+  const id = ytId(u);
+  const viaJson = async (url, pick) => {
     const r = await fetch(url);
     if (!r.ok) throw new Error("bad status");
-    const j = await r.json();
-    if (!j.title) throw new Error("no title");
-    return j.title;
+    const t = pick(await r.json());
+    if (!t) throw new Error("no title");
+    return t;
   };
   const viaPage = async () => { const t = await titleViaProxies([u.href]); if (!t) throw new Error("no title"); return t; };
-  try {
-    return await Promise.any([
-      viaJson("https://www.youtube.com/oembed?format=json&url=" + enc),
-      viaJson("https://noembed.com/embed?url=" + enc),
-      viaPage()
-    ]);
-  } catch (e) { return ""; }
+  for (let round = 0; round < 2; round++) {
+    try {
+      return await Promise.any([
+        viaJson("https://www.youtube.com/oembed?format=json&url=" + enc, j => j.title),
+        viaJson("https://noembed.com/embed?url=" + enc, j => j.title),
+        id ? viaJson("https://yt.lemnoslife.com/noKey/videos?part=snippet&id=" + encodeURIComponent(id), j => j.items && j.items[0] && j.items[0].snippet.title) : Promise.reject(new Error("no id")),
+        viaPage()
+      ]);
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 1200));
+  }
+  return "";
 }
 
 // Reads the raw title from the link: YouTube via oEmbed, everything else via the page's own title
 async function getRawTitle(u) {
   detail = "";
   if (sourceOf(u) === "יוטיוב") {
-    const t = await youtubeTitle(u);
+    const info = await youtubeInfo(u);
+    const t = (info && info.title) || await youtubeTitle(u);
     if (!t) detail = "לא הצלחתי לקרוא את כותרת הסרטון (ייתכן שהוא פרטי, או שהשירותים שקוראים אותה חסומים כרגע).";
     return t;
   }
@@ -313,8 +357,15 @@ async function getRawTitle(u) {
     const key = getGKey();
     if (driveId && key) {
       try {
-        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}?fields=name&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
-        if (r.ok) { const j = await r.json(); if (j.name) return j.name; }
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}?fields=${encodeURIComponent("name,description,videoMediaMetadata(durationMillis)")}&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
+        if (r.ok) {
+          const j = await r.json();
+          if (j.name) {
+            const ms = j.videoMediaMetadata && +j.videoMediaMetadata.durationMillis;
+            evidenceCache.set(u.href, { text: j.description || "", durationMin: ms ? ms / 60000 : null });
+            return j.name;
+          }
+        }
         else if (r.status === 404 || r.status === 403) apiDetail = "דרייב לא נתן לקרוא את הקובץ: הוא כנראה פרטי. צריך לשתף אותו ל\"כל מי שיש לו הקישור\" (או שהגישה לדרייב לא מופעלת).";
         else apiDetail = "דרייב החזיר שגיאה " + r.status + ".";
       } catch (e) { apiDetail = "לא הצלחתי להגיע ל-Drive API."; }
@@ -385,13 +436,79 @@ const simNorm = (a, b) => {
 };
 const resultSim = (q, r) => Math.max(simNorm(q, r.title || r.name || ""), simNorm(q, r.original_title || r.original_name || ""));
 
+const SERIES_TEST = new RegExp(SERIES.source, "iu");
+const driveIdOf = u => (u.pathname.match(/\/(?:d|folders)\/([\w-]+)/) || [])[1] || u.searchParams.get("id") || "";
+
+// What the video itself tells us: its length and the text around it (description, tags)
+async function getEvidence(u) {
+  if (evidenceCache.has(u.href)) return evidenceCache.get(u.href);
+  let ev = null;
+  try {
+    if (sourceOf(u) === "יוטיוב") {
+      const i = await youtubeInfo(u);
+      if (i) ev = { text: [i.title, i.description, (i.tags || []).join(" ")].join(" "), durationMin: i.durationMin };
+    } else if (sourceOf(u) === "דרייב") {
+      const id = driveIdOf(u);
+      if (id && getGKey()) {
+        const j = await driveApi(`files/${encodeURIComponent(id)}`, { fields: "name,description,videoMediaMetadata(durationMillis)" });
+        const ms = j.videoMediaMetadata && +j.videoMediaMetadata.durationMillis;
+        ev = { text: j.description || "", durationMin: ms ? ms / 60000 : null };
+      }
+    }
+  } catch (e) {}
+  if (ev) evidenceCache.set(u.href, ev);
+  return ev;
+}
+
+// How well does a TMDB title fit what the video shows? (length, year, cast, director, series or movie)
+function evidenceScore(d, type, ev, year, isSeries) {
+  let sc = 0;
+  const text = normQ(ev.text || "");
+  const dur = ev.durationMin;
+  const rt = type === "movie" ? d.runtime : ((d.episode_run_time || [])[0] || (d.last_episode_to_air && d.last_episode_to_air.runtime) || 0);
+  if (dur && dur >= 15 && rt) { // shorter videos are probably trailers or clips, so their length says nothing
+    const diff = Math.abs(dur - rt);
+    if (type === "movie") sc += diff <= 3 ? 0.6 : diff <= 8 ? 0.4 : diff <= 15 ? 0.15 : diff > 30 ? -0.3 : 0;
+    else sc += diff <= 6 ? 0.4 : diff <= 15 ? 0.15 : 0;
+  }
+  if (dur && dur >= 75 && type === "tv" && !isSeries) sc -= 0.2;
+  const y = (d.release_date || d.first_air_date || "").slice(0, 4);
+  const evYear = year || extractYear(ev.text || "");
+  if (!year && evYear && y) sc += evYear === y ? 0.3 : -0.1;
+  const cast = ((d.credits && d.credits.cast) || []).slice(0, 10).map(c => normQ(c.name)).filter(n => n.length > 4);
+  sc += Math.min(0.6, cast.filter(n => text.includes(n)).length * 0.2);
+  const dirs = ((d.credits && d.credits.crew) || []).filter(c => c.job === "Director").map(c => normQ(c.name)).filter(n => n.length > 4);
+  if (dirs.some(n => text.includes(n))) sc += 0.2;
+  if (isSeries) sc += type === "tv" ? 0.3 : -0.2;
+  return sc;
+}
+
+// Several titles with the same name: look inside the video and see which one it really is
+async function disambiguate(close, u, raw, year) {
+  const ev = await getEvidence(u);
+  if (!ev || (!ev.durationMin && !ev.text)) return null;
+  const isSeries = SERIES_TEST.test(raw);
+  const scored = [];
+  for (const x of close) {
+    let e = 0;
+    try {
+      const d = await tmdb(`/${x.r.media_type}/${x.r.id}`, { language: "en-US", append_to_response: "credits" });
+      e = evidenceScore(d, x.r.media_type, ev, year, isSeries);
+    } catch (err) {}
+    scored.push({ x, e, total: x.sc + e });
+  }
+  scored.sort((a, b) => b.total - a.total);
+  return { pick: scored[0].x, decisive: scored[0].e > 0.2 && scored[0].total - scored[1].total >= 0.2 };
+}
+
 // Finds the most likely TMDB title for a link: reads the name, tries several guesses, keeps the best match
 async function identify(u, manual, silent) {
   const raw = manual || await getRawTitle(u);
   const cands = candidatesFrom(raw);
   if (!cands.length) return { fail: "name" };
   const year = extractYear(raw);
-  let best = null, firstAny = null;
+  const pool = new Map();
+  let firstAny = null;
   for (const c of cands) {
     if (!silent) setStatus(`מחפש את "${c.q}"...`);
     const found = await searchTitles(c.q, year);
@@ -400,11 +517,24 @@ async function identify(u, manual, silent) {
       const ry = (r.release_date || r.first_air_date || "").slice(0, 4);
       const bonus = year ? (ry === year ? 0.15 : (ry ? -0.1 : 0)) : 0;
       const sc = resultSim(c.q, r) * c.w + bonus;
-      if (!best || sc > best.sc) best = { r, query: c.q, sc };
+      const key = r.media_type + "-" + r.id;
+      const cur = pool.get(key);
+      if (!cur || sc > cur.sc) pool.set(key, { r, query: c.q, sc });
     }
-    if (best && best.sc >= 0.92) break;
+    if (Math.max(-1, ...[...pool.values()].map(x => x.sc)) >= 0.92) break;
   }
-  if (best && best.sc >= 0.5) return { r: best.r, query: best.query, low: best.sc < 0.7 };
+  const ranked = [...pool.values()].sort((a, b) => b.sc - a.sc);
+  const best = ranked[0];
+  if (best && best.sc >= 0.5) {
+    let pick = best, decisive = false;
+    const close = ranked.filter(x => x.sc >= best.sc - 0.12).slice(0, 4);
+    if (close.length >= 2) {
+      if (!silent) setStatus("כמה סרטים עם אותו שם, בודק מה יש בסרטון עצמו...");
+      const res = await disambiguate(close, u, raw, year);
+      if (res) { pick = res.pick; decisive = res.decisive; }
+    }
+    return { r: pick.r, query: pick.query, low: decisive ? false : pick.sc < 0.7 };
+  }
   if (firstAny) return { r: firstAny.r, query: firstAny.query, low: true };
   return { fail: "nomatch", q: cands[0].q };
 }
@@ -450,7 +580,7 @@ async function listDriveFolder(id) {
   const files = [];
   let pageToken = "";
   do {
-    const d = await driveApi("files", { q: `'${id}' in parents and trashed = false`, fields: "nextPageToken,files(id,name,mimeType)", pageSize: "200", ...(pageToken ? { pageToken } : {}) });
+    const d = await driveApi("files", { q: `'${id}' in parents and trashed = false`, fields: "nextPageToken,files(id,name,mimeType,description,videoMediaMetadata(durationMillis))", pageSize: "200", ...(pageToken ? { pageToken } : {}) });
     files.push(...d.files);
     pageToken = d.nextPageToken || "";
   } while (pageToken && files.length < 1000);
@@ -479,6 +609,8 @@ async function importDriveFolder(id) {
       const fu = new URL(`https://drive.google.com/file/d/${f.id}/view`);
       if (items.some(m => m.url === fu.href)) { out.dups++; continue; }
       setStatus(`מייבא את "${info.name}": ${k + 1} מתוך ${info.files.length}...`);
+      const ms = f.videoMediaMetadata && +f.videoMediaMetadata.durationMillis;
+      evidenceCache.set(fu.href, { text: f.description || "", durationMin: ms ? ms / 60000 : null });
       const miss = res => out.failed.push({ u: fu, res, hint: f.name, folderId: folder.id });
       try {
         const res = await identify(fu, f.name, true);
