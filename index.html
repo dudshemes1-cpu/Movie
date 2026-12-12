@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 12)</title>
+<title>הספרייה שלי (גרסה 14)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -62,6 +62,11 @@
   .trashbar .danger { background:none; padding:8px 16px; border:1px solid; border-radius:8px; }
   .cap .actions { margin-top:10px; }
   .cap .actions button { padding:6px 12px; background:none; color:var(--text); border:1px solid #4a3d63; border-radius:8px; }
+  .searchrow { max-width:1100px; margin:12px auto 0; padding-inline:20px; }
+  .searchrow input { width:100%; }
+  .badge { display:inline-block; margin-top:6px; padding:2px 10px; border-radius:999px; background:var(--accent); color:#2a0f18; font-size:.8rem; font-weight:500; }
+  .badge.trashed { background:#c0445f; color:#fff; }
+  .card.flash { outline:3px solid var(--accent); outline-offset:4px; border-radius:10px; }
   .card { position:relative; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
   .card img { pointer-events:none; }
   .chk { position:absolute; top:8px; right:8px; z-index:1; width:26px; height:26px; border-radius:50%; border:2px solid #fff; background:rgba(22,18,31,.75); color:#2a0f18; display:grid; place-items:center; font-weight:800; }
@@ -91,7 +96,7 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 12</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 14</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
@@ -108,6 +113,7 @@
 <div id="status" role="status"></div>
 <section id="picker" aria-live="polite"></section>
 <nav class="tabs"><button class="tab on" id="tabLib" type="button">הספרייה</button><button class="tab" id="tabTrash" type="button">פח</button><button class="tab" id="selBtn" type="button" style="margin-inline-start:auto">בחירה</button></nav>
+<div class="searchrow"><input id="searchQ" type="search" placeholder="חיפוש" aria-label="חיפוש"></div>
 <main id="grid"></main>
 <div id="selBar" class="selbar" hidden></div>
 <footer>המידע והתמונות מ-TMDB. האתר משתמש ב-API של TMDB, אך אינו מאושר או נתמך על ידי TMDB.</footer>
@@ -409,7 +415,7 @@ function cardHTML(m) {
   const i = items.indexOf(m);
   const on = selected.has(m.uid);
   return `
-    <button class="card${on ? " picked" : ""}" data-i="${i}">
+    <button class="card${on ? " picked" : ""}" data-i="${i}" data-uid="${m.uid}">
       ${selecting ? `<span class="chk" aria-hidden="true">${on ? "✓" : ""}</span>` : ""}
       ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}" loading="lazy">` : `<div class="noimg">אין תמונה</div>`}
       <div class="cap">
@@ -514,7 +520,7 @@ function renderTrash() {
   if (!trash.length) { $("grid").innerHTML = `<p class="empty">הפח ריק. סרטים שתסיר יופיעו כאן, ואפשר יהיה לשחזר אותם.</p>`; return; }
   $("grid").innerHTML = `<div class="trashbar"><span>${trash.length} בפח</span><button class="danger" data-act="empty">${armed === "empty" ? "בטוח? לחץ שוב למחיקת הכול" : "ריקון הפח"}</button></div>` +
     trash.map((m, i) => `
-    <div class="card trash">
+    <div class="card trash" data-uid="${m.uid}">
       ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}" loading="lazy">` : `<div class="noimg">אין תמונה</div>`}
       <div class="cap">
         <h3>${esc(m.title)}</h3>
@@ -527,14 +533,114 @@ function renderTrash() {
     </div>`).join("");
 }
 
+// ---------- search (fuzzy, across library, folders and trash) ----------
+const searchRaw = () => ($("searchQ").value || "").trim();
+const normQ = t => (t || "").toLowerCase().replace(/[\u0591-\u05C7]/g, "").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+
+function lev(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[m][n];
+}
+
+function tokenScore(qt, words) {
+  let best = 0;
+  for (const w of words) {
+    if (w.includes(qt)) return 1;
+    if (qt.length >= 4) {
+      for (const c of [w, w.slice(0, qt.length), w.slice(0, qt.length + 1)]) {
+        best = Math.max(best, 1 - lev(qt, c) / Math.max(qt.length, c.length));
+      }
+    }
+  }
+  return best;
+}
+
+function matchScore(q, text) {
+  const t = normQ(text);
+  if (!t || !q) return 0;
+  if (t.includes(q)) return 1;
+  const words = t.split(" ");
+  let qts = q.split(" ").filter(Boolean);
+  const long = qts.filter(x => x.length >= 3);
+  if (long.length) qts = long; // tiny words like "of" or "fo" do not decide the match
+  const scores = qts.map(x => tokenScore(x, words));
+  if (!scores.length || Math.min(...scores) < 0.7) return 0;
+  return scores.reduce((a, b) => a + b, 0) / scores.length;
+}
+
+const itemScore = (q, m) => Math.max(matchScore(q, m.title), matchScore(q, m.query));
+
+function renderSearch() {
+  const raw = searchRaw(), q = normQ(raw);
+  const folderName = id => { const f = folders.find(x => x.id === id); return f ? f.name : ""; };
+  const hits = [];
+  items.forEach(m => {
+    const sc = itemScore(q, m);
+    if (sc) hits.push({ kind: "item", ref: m.uid, m, sc, where: m.folderId && folderName(m.folderId) ? `בתיקייה "${folderName(m.folderId)}"` : "בספרייה" });
+  });
+  trash.forEach(m => {
+    const sc = itemScore(q, m);
+    if (sc) hits.push({ kind: "trash", ref: m.uid, m, sc, where: "בפח" + (m.folderId && folderName(m.folderId) ? ` (היה בתיקייה "${folderName(m.folderId)}")` : "") });
+  });
+  folders.forEach(f => {
+    const sc = matchScore(q, f.name);
+    if (sc) hits.push({ kind: "folder", ref: f.id, f, sc, where: "תיקייה" });
+  });
+  hits.sort((a, b) => b.sc - a.sc);
+  let html = `<div class="fbar"><strong>${hits.length ? hits.length + " תוצאות" : "אין תוצאות"} עבור "${esc(raw)}"</strong><button data-act="clearsearch">ניקוי חיפוש</button></div>`;
+  if (!hits.length) html += `<p class="empty">לא נמצא כלום. נסה לכתוב רק חלק מהשם.</p>`;
+  html += hits.map(h => {
+    if (h.kind === "folder") {
+      const n = items.filter(m => m.folderId === h.f.id).length;
+      return `<button class="card hit" data-go="folder" data-ref="${h.ref}"><div class="noimg">תיקייה</div><div class="cap"><h3>${esc(h.f.name)}</h3><span class="sub">${n} פריטים</span><br><span class="badge">${h.where}</span></div></button>`;
+    }
+    const m = h.m;
+    return `<button class="card hit" data-go="${h.kind}" data-ref="${h.ref}">
+      ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}" loading="lazy">` : `<div class="noimg">אין תמונה</div>`}
+      <div class="cap"><h3>${esc(m.title)}</h3><span class="sub">${m.type === "tv" ? "סדרה" : "סרט"} ${m.year}</span><br><span class="badge${h.kind === "trash" ? " trashed" : ""}">${esc(h.where)}</span></div>
+    </button>`;
+  }).join("");
+  $("grid").innerHTML = html;
+}
+
+function highlightCard(uid) {
+  requestAnimationFrame(() => {
+    const el = document.querySelector(`[data-uid="${uid}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 2800);
+  });
+}
+
+function goTo(kind, ref) {
+  $("searchQ").value = "";
+  armed = null;
+  if (kind === "folder") { view = "lib"; currentFolder = ref; render(); window.scrollTo({ top: 0 }); return; }
+  if (kind === "trash") { view = "trash"; render(); highlightCard(ref); return; }
+  const m = items.find(x => x.uid === ref);
+  view = "lib"; currentFolder = m && m.folderId ? m.folderId : null;
+  render(); highlightCard(ref);
+}
+
 function render() {
   $("tabLib").classList.toggle("on", view === "lib");
   $("tabTrash").classList.toggle("on", view === "trash");
   $("tabTrash").textContent = trash.length ? `פח (${trash.length})` : "פח";
-  $("selBtn").hidden = view !== "lib";
+  $("selBtn").hidden = view !== "lib" || !!searchRaw();
   $("selBtn").textContent = selecting ? "ביטול בחירה" : "בחירה";
   $("selBtn").classList.toggle("on", selecting);
-  if (view === "trash") renderTrash(); else renderLib();
+  if (searchRaw()) renderSearch(); else if (view === "trash") renderTrash(); else renderLib();
   renderSelBar();
 }
 
@@ -543,8 +649,8 @@ function arm(key) {
   setTimeout(() => { if (armed === key) { armed = null; render(); } }, 4000);
 }
 
-$("tabLib").addEventListener("click", () => { view = "lib"; armed = null; selecting = false; naming = false; selected.clear(); render(); });
-$("tabTrash").addEventListener("click", () => { view = "trash"; armed = null; selecting = false; naming = false; selected.clear(); render(); });
+$("tabLib").addEventListener("click", () => { $("searchQ").value = ""; view = "lib"; armed = null; selecting = false; naming = false; selected.clear(); render(); });
+$("tabTrash").addEventListener("click", () => { $("searchQ").value = ""; view = "trash"; armed = null; selecting = false; naming = false; selected.clear(); render(); });
 $("selBtn").addEventListener("click", () => { if (selecting) exitSelect(); else { selecting = true; render(); } });
 $("selBar").addEventListener("click", e => {
   const b = e.target.closest("[data-sel]");
@@ -577,6 +683,8 @@ function fillTrailer(m, box) {
 
 $("grid").addEventListener("click", async e => {
   if (swallowClick) return;
+  const go = e.target.closest("[data-go]");
+  if (go) { goTo(go.dataset.go, go.dataset.ref); return; }
   const actEl = e.target.closest("[data-act]");
   if (actEl) {
     const act = actEl.dataset.act, i = +actEl.dataset.i;
@@ -598,6 +706,8 @@ $("grid").addEventListener("click", async e => {
         currentFolder = null; armed = null; save(); saveFolders(); render();
         setStatus(`התיקייה "${f ? f.name : ""}" פורקה. הסרטים חזרו לספרייה.`);
       } else arm("delfolder");
+    } else if (act === "clearsearch") {
+      $("searchQ").value = ""; render();
     } else if (act === "empty") {
       if (armed === "empty") { trash = []; saveTrash(); armed = null; render(); setStatus("הפח רוקן."); }
       else arm("empty");
@@ -698,6 +808,7 @@ $("grid").addEventListener("pointermove", e => {
 }, true));
 $("grid").addEventListener("contextmenu", e => { if (e.target.closest("button.card")) e.preventDefault(); });
 
+$("searchQ").addEventListener("input", () => { selecting = false; naming = false; nameDraft = ""; selected.clear(); armed = null; render(); });
 $("gkey").value = getGKey();
 $("saveKey").addEventListener("click", () => { setGKey($("gkey").value.trim()); setStatus($("gkey").value.trim() ? "המפתח נשמר." : "המפתח נמחק."); });
 
