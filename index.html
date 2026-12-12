@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 14)</title>
+<title>הספרייה שלי (גרסה 16)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -96,9 +96,9 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 14</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 16</small></h1>
   <form id="addForm" novalidate>
-    <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור (דרייב, יוטיוב, אתר...)" aria-label="קישור">
+    <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
     <button class="primary" type="button" id="addBtn">הוספה</button>
   </form>
@@ -189,26 +189,58 @@ function sourceOf(u) {
   return h;
 }
 
-const NOISE = /\b(2160p|1080p|720p|480p|4k|uhd|hdr|bluray|blu-ray|brrip|bdrip|webrip|web-dl|webdl|hdtv|hdrip|dvdrip|x264|x265|h264|h265|hevc|aac|ac3|dts|yify|yts|rarbg|dual|multi|subbed|dubbed|full movie|official trailer|trailer|official|hd)\b/gi;
-const HEB_NOISE = /סרט מלא|טריילר|מדובב|עם תרגום|תרגום מובנה|לצפייה ישירה|לצפות|אונליין/g;
+const NOISE = new RegExp("\\b(" + [
+  "2160p","1080p","720p","480p","4k","uhd","hdr10","hdr","bluray","blu-ray","brrip","bdrip","bdremux","remux",
+  "webrip","web-dl","webdl","hdtv","hdrip","dvdrip","dvdscr","hdcam","camrip","telesync",
+  "x264","x265","h264","h265","hevc","avc","10bit","aac","eac3","ac3","ddp5","dd5","dts","atmos",
+  "yify","yts","rarbg","amzn","dsnp","hmax","extended","unrated","remastered","imax","repack","subbed","dubbed",
+  "full movie","official trailer","trailer","official","hd","uhd",
+  "heb(?:rew)?\\s*(?:subs?|subtitles?|dub|dubbed)","eng(?:lish)?\\s*(?:subs?|subtitles?)","hebsub","hebdub","engsub"
+].join("|") + ")\\b", "gi");
+const HEB_NOISE = new RegExp("(?<![\\p{L}\\p{N}])(" + [
+  "סרט מלא","מדובב לעברית","מדובב","עם תרגום","תרגום מובנה","תרגום","מתורגם","כתוביות","כתובית","לצפייה ישירה","לצפות","אונליין","דיבוב"
+].join("|") + ")(?![\\p{L}\\p{N}])", "gu");
+const SERIES = /\bS\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:season|episode)\s*\d+\b|(?<![\p{L}\p{N}])(?:עונה|פרק)\s*\d+/giu;
 
 function extractYear(t) { const m = (t || "").match(/\b(19[2-9]\d|20[0-3]\d)\b/); return m ? m[1] : ""; }
 
 function cleanTitle(t) {
   return (t || "")
-    .replace(/\.(mkv|mp4|avi|mov|wmv|m4v|webm|srt)\b/gi, " ")
+    .replace(/\.(mkv|mp4|avi|mov|wmv|m4v|webm|srt|flv)\b/gi, " ")
+    .replace(/^(copy of|העתק של)\s+/i, "")
+    .replace(/\(\d+\)\s*$/, " ")
     .replace(/[\[\(\{][^\]\)\}]*[\]\)\}]/g, " ")
+    .replace(/^\d{1,3}\s*[-.)]\s+/, "")
     .replace(/[._]+/g, " ")
+    .replace(SERIES, " ")
     .replace(NOISE, " ")
     .replace(HEB_NOISE, " ")
     .replace(/\b(19|20)\d{2}\b/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([a-z])(\d+)\b/g, "$1 $2")
     .replace(/[|\-–—:]+/g, " ")
     .replace(/\s+/g, " ").trim();
 }
 
+// Several search guesses from one raw name, best guess first (w = how much we trust the guess)
 function candidatesFrom(raw) {
-  const list = [cleanTitle(raw), cleanTitle((raw || "").split(/\s[|\-–—]\s/)[0])];
-  return [...new Set(list.filter(x => x.length > 1))];
+  raw = raw || "";
+  const out = [];
+  const add = (t, w) => {
+    t = (t || "").replace(/\s+/g, " ").trim();
+    if (t.length > 1 && !out.some(o => o.q.toLowerCase() === t.toLowerCase())) out.push({ q: t, w });
+  };
+  const full = cleanTitle(raw);
+  add(full, 1);
+  const segs = raw.split(/\s[|\-–—:]\s|\|/).map(cleanTitle);
+  if (segs.length > 1) segs.forEach(x => add(x, 0.95));
+  const heb = full.replace(/[A-Za-z][A-Za-z0-9'&,.!? ]*/g, " ").replace(/\s+/g, " ").trim();
+  const lat = full.replace(/[\u0590-\u05FF][\u0590-\u05FF0-9%'"׳״ ]*/g, " ").replace(/\s+/g, " ").trim();
+  if (/[\u0590-\u05FF]{2}/.test(heb) && /[A-Za-z]{2}/.test(lat)) { add(heb, 0.9); add(lat, 0.9); }
+  const words = full.split(" ").filter(Boolean);
+  if (words.length >= 3) { add(words.slice(0, -1).join(" "), 0.75); add(words.slice(1).join(" "), 0.75); }
+  if (words.length >= 4) { add(words.slice(0, -2).join(" "), 0.7); add(words.slice(0, 3).join(" "), 0.7); }
+  return out.slice(0, 9);
 }
 
 async function fetchViaProxy(url) {
@@ -299,44 +331,93 @@ $("addBtn").addEventListener("click", onAdd);
 $("addForm").addEventListener("submit", onAdd);
 ["url", "name"].forEach(id => $(id).addEventListener("keydown", ev => { if (ev.key === "Enter") onAdd(ev); }));
 
-async function handleAdd() {
-  $("picker").className = ""; $("picker").innerHTML = "";
-  let u;
-  try {
-    let raw = $("url").value.trim();
-    if (!raw) { setStatus("הדבק קישור בשדה הראשון."); $("url").focus(); return; }
-    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = "https://" + raw;
-    u = new URL(raw);
-    if (!["http:", "https:"].includes(u.protocol)) throw 0;
-  } catch (err) { setStatus("הקישור לא תקין."); return; }
+const simNorm = (a, b) => {
+  a = normQ(a); b = normQ(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  return 1 - lev(a, b) / Math.max(a.length, b.length);
+};
+const resultSim = (q, r) => Math.max(simNorm(q, r.title || r.name || ""), simNorm(q, r.original_title || r.original_name || ""));
 
-  let raw = $("name").value.trim();
-  if (!raw) {
-    setStatus("קורא את שם הסרט מהקישור...");
-    raw = await getRawTitle(u);
-  }
+// Finds the most likely TMDB title for a link: reads the name, tries several guesses, keeps the best match
+async function identify(u, manual) {
+  const raw = manual || await getRawTitle(u);
   const cands = candidatesFrom(raw);
-  if (!cands.length) {
+  if (!cands.length) return { fail: "name" };
+  const year = extractYear(raw);
+  let best = null, firstAny = null;
+  for (const c of cands) {
+    setStatus(`מחפש את "${c.q}"...`);
+    const found = await searchTitles(c.q);
+    if (found.length && !firstAny) firstAny = { r: found[0], query: c.q };
+    for (const r of found) {
+      const ry = (r.release_date || r.first_air_date || "").slice(0, 4);
+      const sc = Math.min(1, resultSim(c.q, r) * c.w + (year && ry === year ? 0.1 : 0));
+      if (!best || sc > best.sc) best = { r, query: c.q, sc };
+    }
+    if (best && best.sc >= 0.92) break;
+  }
+  if (best && best.sc >= 0.5) return { r: best.r, query: best.query, low: best.sc < 0.7 };
+  if (firstAny) return { r: firstAny.r, query: firstAny.query, low: true };
+  return { fail: "nomatch", q: cands[0].q };
+}
+
+function parseLinks(text) {
+  const out = [], seen = new Set();
+  for (let tok of (text || "").split(/[\s,]+/).filter(Boolean)) {
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(tok)) tok = "https://" + tok;
+    try {
+      const u = new URL(tok);
+      if (["http:", "https:"].includes(u.protocol) && u.hostname.includes(".") && !seen.has(u.href)) { seen.add(u.href); out.push(u); }
+    } catch (e) {}
+  }
+  return out;
+}
+
+async function failMessage(u, res) {
+  if (res.fail === "name") {
     let net = true;
     try { await tmdb("/configuration"); } catch (e) { net = false; }
-    if (!net) {
-      setStatus("האתר לא מצליח להתחבר לאינטרנט מהמקום שבו הוא נפתח (למשל התצוגה המקדימה בצ'אט). פתח אותו בדפדפן רגיל או מאתר מאוחסן.");
-    } else {
-      setStatus(`לא הצלחתי לקרוא את שם הסרט מהקישור (${sourceOf(u)}). ${detail} אפשר גם לכתוב את השם בשדה השני ולהוסיף שוב.`);
-    }
-    $("name").focus();
-    return;
+    return net
+      ? `לא הצלחתי לקרוא את שם הסרט מהקישור (${sourceOf(u)}). ${detail} אפשר לכתוב את השם בשדה השני ולהוסיף שוב.`
+      : "האתר לא מצליח להתחבר לאינטרנט מהמקום שבו הוא נפתח (למשל התצוגה המקדימה בצ'אט). פתח אותו בדפדפן רגיל או מאתר מאוחסן.";
   }
-  const year = extractYear(raw);
-  try {
-    for (const q of cands) {
-      setStatus(`מחפש את "${q}"...`);
-      const found = await searchTitles(q);
-      if (found.length) { await addItem(pickBest(found, year), u, null, q); return; }
-    }
-    setStatus(`לא מצאתי סרט או סדרה בשם "${cands[0]}". כתוב את השם בשדה השני ונסה שוב.`);
-    $("name").focus();
-  } catch (err) { setStatus("החיפוש נכשל: " + err.message + ". אם זה \"Failed to fetch\", המקום שבו הקובץ נפתח חוסם גישה ל-TMDB."); }
+  if (res.fail === "nomatch") return `קראתי את השם "${res.q}" אבל לא מצאתי סרט או סדרה כזה. נסה לכתוב את השם בשדה השני.`;
+  const m = res.msg || "";
+  return `ההוספה נכשלה${m ? ": " + m : ""}.${/fetch/i.test(m) ? " ייתכן שהמקום שבו הקובץ נפתח חוסם גישה ל-TMDB." : ""}`;
+}
+
+// One or many links at once (separated by spaces or new lines)
+async function handleAdd() {
+  $("picker").className = ""; $("picker").innerHTML = "";
+  const text = $("url").value.trim();
+  const links = parseLinks(text);
+  if (!links.length) { setStatus(text ? "הקישור לא תקין." : "הדבק קישור בשדה הראשון."); $("url").focus(); return; }
+  const manual = $("name").value.trim();
+  const added = [], failed = [], dups = [];
+  let low = false;
+  for (let k = 0; k < links.length; k++) {
+    const u = links[k];
+    if (items.some(m => m.url === u.href)) { dups.push(u); continue; }
+    setStatus(links.length > 1 ? `מעבד קישור ${k + 1} מתוך ${links.length}...` : "קורא את שם הסרט מהקישור...");
+    try {
+      const res = await identify(u, links.length === 1 ? manual : "");
+      if (res.fail) { failed.push({ u, res }); continue; }
+      const item = await addItem(res.r, u, null, res.query, true);
+      if (item) { added.push(item); if (res.low) low = true; }
+      else failed.push({ u, res: { fail: "add" } });
+    } catch (err) { failed.push({ u, res: { fail: "error", msg: err.message } }); }
+  }
+  if (!failed.length) $("addForm").reset();
+  else { $("url").value = failed.map(f => f.u.href).join(" "); if (links.length > 1) $("name").value = ""; }
+  const parts = [];
+  if (added.length === 1 && links.length === 1) parts.push(`נוסף: ${added[0].title}.`);
+  else if (added.length) parts.push(`נוספו ${added.length} מתוך ${links.length}: ${added.slice(0, 3).map(m => m.title).join(", ")}${added.length > 3 ? "..." : ""}.`);
+  if (dups.length) parts.push(dups.length === 1 ? "הקישור הזה כבר היה בספרייה." : `${dups.length} קישורים כבר היו בספרייה.`);
+  if (low && added.length) parts.push('לא בטוח שזה הסרט הנכון. אפשר להחליף בכרטיס, בכפתור "לא הסרט הנכון?".');
+  if (failed.length === 1 && links.length === 1) { parts.push(await failMessage(failed[0].u, failed[0].res)); $("name").focus(); }
+  else if (failed.length) parts.push(`${failed.length} קישורים לא זוהו ונשארו בשדה הקישור. אפשר להוסיף כל אחד בנפרד עם שם בשדה השני.`);
+  setStatus(parts.join(" "));
 }
 
 function showPicker(found, u, idx) {
@@ -365,7 +446,7 @@ async function findTrailer(type, id) {
   return null;
 }
 
-async function addItem(r, u, idx, query) {
+async function addItem(r, u, idx, query, quiet) {
   setStatus("מוסיף...");
   try {
     const type = r.media_type;
@@ -391,9 +472,9 @@ async function addItem(r, u, idx, query) {
     };
     if (idx != null) items[idx] = item; else items.unshift(item);
     save(); render();
-    $("addForm").reset();
-    setStatus(idx != null ? `הוחלף ל: ${item.title}` : `נוסף: ${item.title}. אם זה לא הסרט הנכון, פתח את הכרטיס ולחץ "לא הסרט הנכון?".`);
-  } catch (err) { setStatus("ההוספה נכשלה: " + err.message); }
+    if (!quiet) { $("addForm").reset(); setStatus(idx != null ? `הוחלף ל: ${item.title}` : `נוסף: ${item.title}.`); }
+    return item;
+  } catch (err) { if (!quiet) setStatus("ההוספה נכשלה: " + err.message); return null; }
 }
 
 function short(t, n = 120) { return t.length > n ? t.slice(0, n).replace(/\s\S*$/, "") + "..." : t; }
