@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 17)</title>
+<title>הספרייה שלי (גרסה 19)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -67,6 +67,7 @@
   .frow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0; }
   .frow a { color:var(--accent); }
   .frow input { flex:1; min-width:150px; }
+  .credit { margin:12px 0 0; font-size:.75rem; color:var(--muted); }
   .badge { display:inline-block; margin-top:6px; padding:2px 10px; border-radius:999px; background:var(--accent); color:#2a0f18; font-size:.8rem; font-weight:500; }
   .badge.trashed { background:#c0445f; color:#fff; }
   .card.flash { outline:3px solid var(--accent); outline-offset:4px; border-radius:10px; }
@@ -99,19 +100,12 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 17</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 19</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
     <button class="primary" type="button" id="addBtn">הוספה</button>
   </form>
-  <details id="settings" style="margin-top:10px;color:var(--muted)">
-    <summary id="setSum">הגדרות: מפתח Google Drive</summary>
-    <div style="display:flex;gap:8px;margin-top:8px">
-      <input id="gkey" type="text" placeholder="הדבק כאן את המפתח" aria-label="מפתח Google Drive API" style="flex:1">
-      <button class="primary" type="button" id="saveKey">שמירה</button>
-    </div>
-  </details>
 </header>
 <div id="status" role="status"></div>
 <section id="picker" aria-live="polite"></section>
@@ -119,7 +113,6 @@
 <div class="searchrow"><input id="searchQ" type="search" placeholder="חיפוש" aria-label="חיפוש"></div>
 <main id="grid"></main>
 <div id="selBar" class="selbar" hidden></div>
-<footer>המידע והתמונות מ-TMDB. האתר משתמש ב-API של TMDB, אך אינו מאושר או נתמך על ידי TMDB.</footer>
 
 <dialog id="dlg">
   <button class="close" id="closeBtn" aria-label="סגירה">✕</button>
@@ -157,9 +150,7 @@ let currentFolder = null, selecting = false, naming = false, nameDraft = "";
 let lpTimer = null, lpStart = null, lpFired = false, swallowClick = false;
 const selected = new Set();
 let detail = "";
-const GKEY = "movie-links-gkey-v1";
-const getGKey = () => { try { return localStorage.getItem(GKEY) || ""; } catch (e) { return ""; } };
-const setGKey = v => { try { localStorage.setItem(GKEY, v); } catch (e) {} };
+const getGKey = () => "AIzaSyA2RtlUZklqUFdvoNOjG5agUPsE-r0fVAU";
 
 async function tmdb(path, params = {}) {
   const qs = new URLSearchParams({ api_key: API_KEY, ...params });
@@ -306,7 +297,7 @@ async function getRawTitle(u) {
       try {
         const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}?fields=name&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
         if (r.ok) { const j = await r.json(); if (j.name) return j.name; }
-        else if (r.status === 404 || r.status === 403) apiDetail = "דרייב לא נתן לקרוא את הקובץ: הוא כנראה פרטי. צריך לשתף אותו ל\"כל מי שיש לו הקישור\" (או שהמפתח לא מאפשר Drive API).";
+        else if (r.status === 404 || r.status === 403) apiDetail = "דרייב לא נתן לקרוא את הקובץ: הוא כנראה פרטי. צריך לשתף אותו ל\"כל מי שיש לו הקישור\" (או שהגישה לדרייב לא מופעלת).";
         else apiDetail = "דרייב החזיר שגיאה " + r.status + ".";
       } catch (e) { apiDetail = "לא הצלחתי להגיע ל-Drive API."; }
     }
@@ -319,9 +310,7 @@ async function getRawTitle(u) {
   if (sourceOf(u) === "דרייב") {
     detail = !driveId
       ? "לא מצאתי מזהה קובץ בקישור (ייתכן שזה קישור לא לקובץ)."
-      : !getGKey()
-        ? "אין מפתח Google Drive שמור בדפדפן הזה, והשירותים החינמיים לא הצליחו לקרוא את הקובץ. הוספת מפתח ב\"הגדרות\" (מעל הרשימה) פותרת את זה."
-        : (apiDetail || "לא הצלחתי לקרוא את הקובץ.");
+      : (apiDetail || "לא הצלחתי לקרוא את הקובץ.");
   } else {
     detail = "לא הצלחתי לקרוא כותרת מהדף של הקישור.";
   }
@@ -341,7 +330,13 @@ function pickBest(found, year) {
   return found[0];
 }
 
-const setStatus = t => { $("status").textContent = t; };
+let statusTimer = null;
+// Messages disappear after 5 seconds (longer ones stay a bit more so they can be read); progress messages ending with "..." wait for the result
+const setStatus = t => {
+  $("status").textContent = t;
+  clearTimeout(statusTimer);
+  if (t && !/\.\.\.$/.test(t)) statusTimer = setTimeout(() => { $("status").textContent = ""; }, Math.max(5000, t.length * 60));
+};
 
 async function onAdd(e) {
   if (e) e.preventDefault();
@@ -878,6 +873,7 @@ $("grid").addEventListener("click", async e => {
         <button id="wrongBtn">לא הסרט הנכון?</button>
         <button id="delBtn">העברה לפח</button>
       </div>
+      <p class="credit">המידע והתמונות מ-TMDB.</p>
     </div>
     <div class="trailer" id="trailerBox"><p class="none">טוען טריילר...</p></div>`;
   $("wrongBtn").onclick = async () => {
@@ -944,10 +940,6 @@ $("grid").addEventListener("pointermove", e => {
 $("grid").addEventListener("contextmenu", e => { if (e.target.closest("button.card")) e.preventDefault(); });
 
 $("searchQ").addEventListener("input", () => { selecting = false; naming = false; nameDraft = ""; selected.clear(); armed = null; render(); });
-const updateSum = () => { $("setSum").textContent = "הגדרות: מפתח Google Drive " + (getGKey() ? "(שמור ✓)" : "(לא הוגדר)"); };
-$("gkey").value = getGKey();
-updateSum();
-$("saveKey").addEventListener("click", () => { setGKey($("gkey").value.trim()); updateSum(); setStatus($("gkey").value.trim() ? "המפתח נשמר." : "המפתח נמחק."); });
 
 render();
 </script>
