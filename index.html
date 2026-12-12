@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 19)</title>
+<title>הספרייה שלי (גרסה 20)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -146,6 +146,7 @@ const newUid = () => Date.now().toString(36) + Math.random().toString(36).slice(
 let uidAdded = false;
 [...items, ...trash].forEach(m => { if (!m.uid) { m.uid = newUid(); uidAdded = true; } });
 if (uidAdded) { save(); saveTrash(); }
+let forceFolder = null;
 let currentFolder = null, selecting = false, naming = false, nameDraft = "";
 let lpTimer = null, lpStart = null, lpFired = false, swallowClick = false;
 const selected = new Set();
@@ -239,7 +240,7 @@ function candidatesFrom(raw) {
 
 const BAD_TITLE_RE = /sign in|google accounts|access denied|just a moment|attention required|not found|התחברות/i;
 function usableTitle(t) {
-  t = (t || "").replace(/\s*[-–]\s*Google Drive\s*$/i, "").trim();
+  t = (t || "").replace(/\s*[-–]\s*(?:Google Drive|YouTube)\s*$/i, "").trim();
   return t && !/^google drive$/i.test(t) && !BAD_TITLE_RE.test(t) ? t : "";
 }
 
@@ -278,16 +279,33 @@ async function titleViaProxies(urls) {
 
 const BAD_TITLE = /sign in|google accounts|access denied|just a moment|attention required|not found|התחברות/i;
 
+// YouTube title: official oEmbed, noembed and the page itself, all at once; first answer wins
+async function youtubeTitle(u) {
+  const enc = encodeURIComponent(u.href);
+  const viaJson = async url => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("bad status");
+    const j = await r.json();
+    if (!j.title) throw new Error("no title");
+    return j.title;
+  };
+  const viaPage = async () => { const t = await titleViaProxies([u.href]); if (!t) throw new Error("no title"); return t; };
+  try {
+    return await Promise.any([
+      viaJson("https://www.youtube.com/oembed?format=json&url=" + enc),
+      viaJson("https://noembed.com/embed?url=" + enc),
+      viaPage()
+    ]);
+  } catch (e) { return ""; }
+}
+
 // Reads the raw title from the link: YouTube via oEmbed, everything else via the page's own title
 async function getRawTitle(u) {
   detail = "";
   if (sourceOf(u) === "יוטיוב") {
-    try {
-      const r = await fetch("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(u.href));
-      if (!r.ok) { detail = "יוטיוב לא החזיר כותרת לסרטון הזה (ייתכן שהוא פרטי או לא קיים)."; return ""; }
-      const j = await r.json();
-      return j.title || "";
-    } catch (e) { detail = "לא הצלחתי להגיע ליוטיוב."; return ""; }
+    const t = await youtubeTitle(u);
+    if (!t) detail = "לא הצלחתי לקרוא את כותרת הסרטון (ייתכן שהוא פרטי, או שהשירותים שקוראים אותה חסומים כרגע).";
+    return t;
   }
   let driveId = "", apiDetail = "";
   if (sourceOf(u) === "דרייב") {
@@ -317,9 +335,21 @@ async function getRawTitle(u) {
   return "";
 }
 
-async function searchTitles(q) {
+async function searchTitles(q, year) {
   const d = await tmdb("/search/multi", { query: q, language: "he-IL" });
-  return d.results.filter(r => r.media_type === "movie" || r.media_type === "tv").slice(0, 6);
+  const out = d.results.filter(r => r.media_type === "movie" || r.media_type === "tv").slice(0, 6);
+  if (year) {
+    // also ask for that exact year, so a same-named film from another year cannot hide the right one
+    try {
+      const [mv, tv] = await Promise.all([
+        tmdb("/search/movie", { query: q, language: "he-IL", year }),
+        tmdb("/search/tv", { query: q, language: "he-IL", first_air_date_year: year })
+      ]);
+      const extra = [...mv.results.slice(0, 4).map(r => ({ ...r, media_type: "movie" })), ...tv.results.slice(0, 4).map(r => ({ ...r, media_type: "tv" }))];
+      for (const r of extra) if (!out.some(o => o.id === r.id && o.media_type === r.media_type)) out.push(r);
+    } catch (e) {}
+  }
+  return out;
 }
 
 function pickBest(found, year) {
@@ -331,11 +361,11 @@ function pickBest(found, year) {
 }
 
 let statusTimer = null;
-// Messages disappear after 5 seconds (longer ones stay a bit more so they can be read); progress messages ending with "..." wait for the result
+// Messages disappear after 3 seconds (longer ones stay a bit more so they can be read); progress messages ending with "..." wait for the result
 const setStatus = t => {
   $("status").textContent = t;
   clearTimeout(statusTimer);
-  if (t && !/\.\.\.$/.test(t)) statusTimer = setTimeout(() => { $("status").textContent = ""; }, Math.max(5000, t.length * 60));
+  if (t && !/\.\.\.$/.test(t)) statusTimer = setTimeout(() => { $("status").textContent = ""; }, Math.max(3000, t.length * 45));
 };
 
 async function onAdd(e) {
@@ -356,19 +386,20 @@ const simNorm = (a, b) => {
 const resultSim = (q, r) => Math.max(simNorm(q, r.title || r.name || ""), simNorm(q, r.original_title || r.original_name || ""));
 
 // Finds the most likely TMDB title for a link: reads the name, tries several guesses, keeps the best match
-async function identify(u, manual) {
+async function identify(u, manual, silent) {
   const raw = manual || await getRawTitle(u);
   const cands = candidatesFrom(raw);
   if (!cands.length) return { fail: "name" };
   const year = extractYear(raw);
   let best = null, firstAny = null;
   for (const c of cands) {
-    setStatus(`מחפש את "${c.q}"...`);
-    const found = await searchTitles(c.q);
+    if (!silent) setStatus(`מחפש את "${c.q}"...`);
+    const found = await searchTitles(c.q, year);
     if (found.length && !firstAny) firstAny = { r: found[0], query: c.q };
     for (const r of found) {
       const ry = (r.release_date || r.first_air_date || "").slice(0, 4);
-      const sc = Math.min(1, resultSim(c.q, r) * c.w + (year && ry === year ? 0.1 : 0));
+      const bonus = year ? (ry === year ? 0.15 : (ry ? -0.1 : 0)) : 0;
+      const sc = resultSim(c.q, r) * c.w + bonus;
       if (!best || sc > best.sc) best = { r, query: c.q, sc };
     }
     if (best && best.sc >= 0.92) break;
@@ -398,9 +429,67 @@ async function failMessage(u, res) {
       ? `לא הצלחתי לקרוא את שם הסרט מהקישור (${sourceOf(u)}). ${detail} אפשר לכתוב את השם בשדה השני ולהוסיף שוב.`
       : "האתר לא מצליח להתחבר לאינטרנט מהמקום שבו הוא נפתח (למשל התצוגה המקדימה בצ'אט). פתח אותו בדפדפן רגיל או מאתר מאוחסן.";
   }
+  if (res.fail === "folder") return res.msg;
   if (res.fail === "nomatch") return `קראתי את השם "${res.q}" אבל לא מצאתי סרט או סדרה כזה. נסה לכתוב את השם בשדה השני.`;
   const m = res.msg || "";
   return `ההוספה נכשלה${m ? ": " + m : ""}.${/fetch/i.test(m) ? " ייתכן שהמקום שבו הקובץ נפתח חוסם גישה ל-TMDB." : ""}`;
+}
+
+const driveFolderId = u => sourceOf(u) === "דרייב" ? ((u.pathname.match(/\/folders\/([\w-]+)/) || [])[1] || "") : "";
+const VIDEO_EXT = /\.(mkv|mp4|avi|mov|wmv|m4v|webm|flv|mpg|mpeg)$/i;
+
+async function driveApi(path, params) {
+  const qs = new URLSearchParams({ key: getGKey(), supportsAllDrives: "true", includeItemsFromAllDrives: "true", ...params });
+  const r = await fetch(`https://www.googleapis.com/drive/v3/${path}?${qs}`);
+  if (!r.ok) { const e = new Error("drive " + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+
+async function listDriveFolder(id) {
+  const meta = await driveApi(`files/${encodeURIComponent(id)}`, { fields: "name" });
+  const files = [];
+  let pageToken = "";
+  do {
+    const d = await driveApi("files", { q: `'${id}' in parents and trashed = false`, fields: "nextPageToken,files(id,name,mimeType)", pageSize: "200", ...(pageToken ? { pageToken } : {}) });
+    files.push(...d.files);
+    pageToken = d.nextPageToken || "";
+  } while (pageToken && files.length < 1000);
+  return { name: meta.name, files: files.filter(f => (f.mimeType || "").startsWith("video/") || VIDEO_EXT.test(f.name)) };
+}
+
+// Adds every video in a shared Drive folder, into an app folder with the Drive folder's name
+async function importDriveFolder(id) {
+  let info;
+  setStatus("קורא את התיקייה מדרייב...");
+  try { info = await listDriveFolder(id); }
+  catch (e) {
+    return { error: (e.status === 403 || e.status === 404)
+      ? "דרייב לא נתן לקרוא את התיקייה: צריך לשתף אותה ל\"כל מי שיש לו הקישור\"."
+      : "לא הצלחתי לקרוא את התיקייה מדרייב." };
+  }
+  if (!info.files.length) return { error: `לא מצאתי קבצי וידאו בתיקייה "${info.name}".` };
+  let folder = folders.find(f => f.name === info.name);
+  const isNew = !folder;
+  if (isNew) { folder = { id: newUid(), name: info.name }; folders.push(folder); saveFolders(); }
+  const out = { folderName: info.name, added: [], failed: [], dups: 0, low: false };
+  forceFolder = folder.id;
+  try {
+    for (let k = 0; k < info.files.length; k++) {
+      const f = info.files[k];
+      const fu = new URL(`https://drive.google.com/file/d/${f.id}/view`);
+      if (items.some(m => m.url === fu.href)) { out.dups++; continue; }
+      setStatus(`מייבא את "${info.name}": ${k + 1} מתוך ${info.files.length}...`);
+      const miss = res => out.failed.push({ u: fu, res, hint: f.name, folderId: folder.id });
+      try {
+        const res = await identify(fu, f.name, true);
+        if (res.fail) { miss(res); continue; }
+        const item = await addItem(res.r, fu, null, res.query, true);
+        if (item) { out.added.push(item); if (res.low) out.low = true; } else miss({ fail: "add" });
+      } catch (err) { miss({ fail: "error", msg: err.message }); }
+    }
+  } finally { forceFolder = null; }
+  if (isNew && !out.added.length && !out.failed.length) { folders = folders.filter(f => f.id !== folder.id); saveFolders(); }
+  return out;
 }
 
 let pendingFailed = [];
@@ -409,8 +498,8 @@ function showFailed() {
   if (!pendingFailed.length) { el.className = ""; el.innerHTML = ""; return; }
   el.innerHTML = `<h2>לא זוהו אוטומטית. כתוב שם לכל אחד:</h2>` + pendingFailed.map((f, i) => `
     <div class="frow">
-      <a href="${esc(f.u.href)}" target="_blank" rel="noopener noreferrer">פתיחת קישור ${i + 1}</a>
-      <input type="text" data-fi="${i}" placeholder="שם הסרט" aria-label="שם הסרט לקישור ${i + 1}">
+      <a href="${esc(f.u.href)}" target="_blank" rel="noopener noreferrer">${f.hint ? esc(f.hint) : "פתיחת קישור " + (i + 1)}</a>
+      <input type="text" data-fi="${i}" value="${esc(f.hint ? cleanTitle(f.hint) : "")}" placeholder="שם הסרט" aria-label="שם הסרט לקישור ${i + 1}">
       <button class="primary" type="button" data-fadd="${i}">הוספה</button>
     </div>`).join("");
   el.className = "open";
@@ -424,10 +513,12 @@ function showFailed() {
     try {
       const res = await identify(f.u, name);
       if (res.fail) { setStatus(await failMessage(f.u, res)); b.disabled = false; return; }
-      const item = await addItem(res.r, f.u, null, res.query, true);
+      forceFolder = f.folderId || null;
+      let item = null;
+      try { item = await addItem(res.r, f.u, null, res.query, true); } finally { forceFolder = null; }
       if (!item) { setStatus("ההוספה נכשלה. נסה שוב."); b.disabled = false; return; }
       pendingFailed.splice(i, 1);
-      $("url").value = pendingFailed.map(x => x.u.href).join(" ");
+      $("url").value = pendingFailed.filter(x => !x.folderId).map(x => x.u.href).join(" ");
       setStatus(`נוסף: ${item.title}.`);
       showFailed();
     } catch (err) { setStatus("שגיאה: " + err.message); b.disabled = false; }
@@ -441,10 +532,17 @@ async function handleAdd() {
   const links = parseLinks(text);
   if (!links.length) { setStatus(text ? "הקישור לא תקין." : "הדבק קישור בשדה הראשון."); $("url").focus(); return; }
   const manual = $("name").value.trim();
-  const added = [], failed = [], dups = [];
+  const added = [], failed = [], dups = [], folderReports = [];
+  const plainTotal = links.filter(x => !driveFolderId(x)).length;
   let low = false;
   for (let k = 0; k < links.length; k++) {
     const u = links[k];
+    const fid = driveFolderId(u);
+    if (fid) {
+      const out = await importDriveFolder(fid);
+      if (out.error) failed.push({ u, res: { fail: "folder", msg: out.error } }); else folderReports.push(out);
+      continue;
+    }
     if (items.some(m => m.url === u.href)) { dups.push(u); continue; }
     setStatus(links.length > 1 ? `מעבד קישור ${k + 1} מתוך ${links.length}...` : "קורא את שם הסרט מהקישור...");
     try {
@@ -458,14 +556,18 @@ async function handleAdd() {
   if (!failed.length) $("addForm").reset();
   else { $("url").value = failed.map(f => f.u.href).join(" "); if (links.length > 1) $("name").value = ""; }
   const parts = [];
-  if (added.length === 1 && links.length === 1) parts.push(`נוסף: ${added[0].title}.`);
-  else if (added.length) parts.push(`נוספו ${added.length} מתוך ${links.length}: ${added.slice(0, 3).map(m => m.title).join(", ")}${added.length > 3 ? "..." : ""}.`);
+  for (const r of folderReports) {
+    parts.push(`נוספו ${r.added.length} סרטים לתיקייה "${r.folderName}".` + (r.dups ? ` ${r.dups} כבר היו.` : "") + (r.failed.length ? ` ${r.failed.length} לא זוהו, אפשר לכתוב להם שם למטה.` : ""));
+    if (r.low) low = true;
+  }
+  if (added.length === 1 && plainTotal === 1 && !folderReports.length) parts.push(`נוסף: ${added[0].title}.`);
+  else if (added.length) parts.push(`נוספו ${added.length} מתוך ${plainTotal}: ${added.slice(0, 3).map(m => m.title).join(", ")}${added.length > 3 ? "..." : ""}.`);
   if (dups.length) parts.push(dups.length === 1 ? "הקישור הזה כבר היה בספרייה." : `${dups.length} קישורים כבר היו בספרייה.`);
-  if (low && added.length) parts.push('לא בטוח שזה הסרט הנכון. אפשר להחליף בכרטיס, בכפתור "לא הסרט הנכון?".');
+  if (low && (added.length || folderReports.length)) parts.push('לא בטוח שזה הסרט הנכון. אפשר להחליף בכרטיס, בכפתור "לא הסרט הנכון?".');
   if (failed.length === 1 && links.length === 1) { parts.push(await failMessage(failed[0].u, failed[0].res)); $("name").focus(); }
   else if (failed.length) parts.push(`${failed.length} קישורים לא זוהו ונשארו בשדה הקישור. אפשר להוסיף כל אחד בנפרד עם שם בשדה השני.`);
   setStatus(parts.join(" "));
-  pendingFailed = failed.filter(f => f.res.fail === "name" || f.res.fail === "nomatch");
+  pendingFailed = [...failed.filter(f => f.res.fail === "name" || f.res.fail === "nomatch"), ...folderReports.flatMap(r => r.failed)];
   showFailed();
 }
 
@@ -511,7 +613,7 @@ async function addItem(r, u, idx, query, quiet) {
     try { trailer = await findTrailer(type, r.id); } catch (err) { trailer = undefined; }
     const item = {
       uid: (idx != null && items[idx]) ? items[idx].uid : newUid(),
-      folderId: (idx != null && items[idx]) ? items[idx].folderId : (currentFolder || undefined),
+      folderId: (idx != null && items[idx]) ? items[idx].folderId : (forceFolder || currentFolder || undefined),
       id: r.id, type, query: query || "", tagline: he.tagline || "", trailer,
       title: he.title || he.name,
       year: (he.release_date || he.first_air_date || "").slice(0, 4),
