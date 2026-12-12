@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 16)</title>
+<title>הספרייה שלי (גרסה 17)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -64,6 +64,9 @@
   .cap .actions button { padding:6px 12px; background:none; color:var(--text); border:1px solid #4a3d63; border-radius:8px; }
   .searchrow { max-width:1100px; margin:12px auto 0; padding-inline:20px; }
   .searchrow input { width:100%; }
+  .frow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0; }
+  .frow a { color:var(--accent); }
+  .frow input { flex:1; min-width:150px; }
   .badge { display:inline-block; margin-top:6px; padding:2px 10px; border-radius:999px; background:var(--accent); color:#2a0f18; font-size:.8rem; font-weight:500; }
   .badge.trashed { background:#c0445f; color:#fff; }
   .card.flash { outline:3px solid var(--accent); outline-offset:4px; border-radius:10px; }
@@ -96,14 +99,14 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 16</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 17</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
     <button class="primary" type="button" id="addBtn">הוספה</button>
   </form>
   <details id="settings" style="margin-top:10px;color:var(--muted)">
-    <summary>הגדרות: מפתח Google Drive (לקריאת שמות קבצים בדרייב)</summary>
+    <summary id="setSum">הגדרות: מפתח Google Drive</summary>
     <div style="display:flex;gap:8px;margin-top:8px">
       <input id="gkey" type="text" placeholder="הדבק כאן את המפתח" aria-label="מפתח Google Drive API" style="flex:1">
       <button class="primary" type="button" id="saveKey">שמירה</button>
@@ -185,7 +188,7 @@ async function translateToHebrew(text) {
 function sourceOf(u) {
   const h = u.hostname.replace(/^www\./, "");
   if (h.includes("youtube.com") || h === "youtu.be") return "יוטיוב";
-  if (h.includes("drive.google.com")) return "דרייב";
+  if (h.includes("drive.google.com") || h.includes("drive.usercontent.google.com") || h === "docs.google.com") return "דרייב";
   return h;
 }
 
@@ -243,22 +246,43 @@ function candidatesFrom(raw) {
   return out.slice(0, 9);
 }
 
-async function fetchViaProxy(url) {
-  const proxies = [
-    "https://api.allorigins.win/raw?url=" + encodeURIComponent(url),
-    "https://corsproxy.io/?url=" + encodeURIComponent(url),
-    "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(url)
-  ];
-  for (const p of proxies) {
-    try {
-      const ctl = new AbortController();
-      const tm = setTimeout(() => ctl.abort(), 8000);
-      const r = await fetch(p, { signal: ctl.signal });
-      clearTimeout(tm);
-      if (r.ok) return await r.text();
-    } catch (e) {}
+const BAD_TITLE_RE = /sign in|google accounts|access denied|just a moment|attention required|not found|התחברות/i;
+function usableTitle(t) {
+  t = (t || "").replace(/\s*[-–]\s*Google Drive\s*$/i, "").trim();
+  return t && !/^google drive$/i.test(t) && !BAD_TITLE_RE.test(t) ? t : "";
+}
+
+// Asks several free page-reading services at once and returns the first usable page title
+async function titleViaProxies(urls) {
+  const jobs = [];
+  for (const url of urls) {
+    const enc = encodeURIComponent(url);
+    jobs.push({ u: "https://api.allorigins.win/raw?url=" + enc, kind: "html" });
+    jobs.push({ u: "https://api.allorigins.win/get?url=" + enc, kind: "json" });
+    jobs.push({ u: "https://corsproxy.io/?url=" + enc, kind: "html" });
+    jobs.push({ u: "https://api.codetabs.com/v1/proxy?quest=" + enc, kind: "html" });
+    jobs.push({ u: "https://r.jina.ai/" + url, kind: "text" });
   }
-  return "";
+  const run = async j => {
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const r = await fetch(j.u, { signal: ctl.signal });
+      if (!r.ok) throw new Error("bad status");
+      let txt = await r.text();
+      if (j.kind === "json") txt = JSON.parse(txt).contents || "";
+      let t = "";
+      if (j.kind === "text") { const m = txt.match(/^Title:\s*(.+)$/m); t = m ? m[1] : ""; }
+      else {
+        const doc = new DOMParser().parseFromString(txt, "text/html");
+        t = doc.querySelector('meta[property="og:title"]')?.content || doc.title || "";
+      }
+      t = usableTitle(t);
+      if (!t) throw new Error("no title");
+      return t;
+    } finally { clearTimeout(tm); }
+  };
+  try { return await Promise.any(jobs.map(run)); } catch (e) { return ""; }
 }
 
 const BAD_TITLE = /sign in|google accounts|access denied|just a moment|attention required|not found|התחברות/i;
@@ -274,37 +298,34 @@ async function getRawTitle(u) {
       return j.title || "";
     } catch (e) { detail = "לא הצלחתי להגיע ליוטיוב."; return ""; }
   }
+  let driveId = "", apiDetail = "";
   if (sourceOf(u) === "דרייב") {
-    const id = (u.pathname.match(/\/d\/([\w-]+)/) || [])[1] || u.searchParams.get("id");
+    driveId = (u.pathname.match(/\/(?:d|folders)\/([\w-]+)/) || [])[1] || u.searchParams.get("id") || "";
     const key = getGKey();
-    if (id && key) {
+    if (driveId && key) {
       try {
-        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=name&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}?fields=name&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
         if (r.ok) { const j = await r.json(); if (j.name) return j.name; }
-        else if (r.status === 404 || r.status === 403) {
-          detail = "דרייב לא נתן לקרוא את הקובץ: הוא כנראה פרטי. צריך לשתף אותו ל\"כל מי שיש לו הקישור\" (או שהמפתח לא מאפשר Drive API).";
-          return "";
-        } else { detail = "דרייב החזיר שגיאה " + r.status + "."; return ""; }
-      } catch (e) { detail = "לא הצלחתי להגיע ל-Drive API."; return ""; }
+        else if (r.status === 404 || r.status === 403) apiDetail = "דרייב לא נתן לקרוא את הקובץ: הוא כנראה פרטי. צריך לשתף אותו ל\"כל מי שיש לו הקישור\" (או שהמפתח לא מאפשר Drive API).";
+        else apiDetail = "דרייב החזיר שגיאה " + r.status + ".";
+      } catch (e) { apiDetail = "לא הצלחתי להגיע ל-Drive API."; }
     }
   }
-  const html = await fetchViaProxy(u.href);
-  if (!html) {
-    detail = sourceOf(u) === "דרייב"
-      ? "דרייב חוסם קריאה ישירה של שם הקובץ. כדי שזה יעבוד צריך להוסיף מפתח Google Drive API בהגדרות (למטה, ליד הכותרת)."
-      : "לא הצלחתי לפתוח את הדף של הקישור דרך שירות הקריאה החינמי.";
-    return "";
+  const urls = driveId
+    ? [`https://drive.google.com/file/d/${driveId}/view`, `https://drive.google.com/file/d/${driveId}/preview`]
+    : [u.href];
+  const t = await titleViaProxies(urls);
+  if (t) return t;
+  if (sourceOf(u) === "דרייב") {
+    detail = !driveId
+      ? "לא מצאתי מזהה קובץ בקישור (ייתכן שזה קישור לא לקובץ)."
+      : !getGKey()
+        ? "אין מפתח Google Drive שמור בדפדפן הזה, והשירותים החינמיים לא הצליחו לקרוא את הקובץ. הוספת מפתח ב\"הגדרות\" (מעל הרשימה) פותרת את זה."
+        : (apiDetail || "לא הצלחתי לקרוא את הקובץ.");
+  } else {
+    detail = "לא הצלחתי לקרוא כותרת מהדף של הקישור.";
   }
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  let t = doc.querySelector('meta[property="og:title"]')?.content || doc.title || "";
-  t = t.replace(/\s*[-–]\s*Google Drive\s*$/i, "").trim();
-  if (!t || /^google drive$/i.test(t) || BAD_TITLE.test(t)) {
-    detail = sourceOf(u) === "דרייב"
-      ? "הדף בדרייב מבקש התחברות, כנראה כי הקובץ פרטי. צריך לשתף אותו ל\"כל מי שיש לו הקישור\"."
-      : "לא מצאתי כותרת שימושית בדף.";
-    return "";
-  }
-  return t;
+  return "";
 }
 
 async function searchTitles(q) {
@@ -387,6 +408,37 @@ async function failMessage(u, res) {
   return `ההוספה נכשלה${m ? ": " + m : ""}.${/fetch/i.test(m) ? " ייתכן שהמקום שבו הקובץ נפתח חוסם גישה ל-TMDB." : ""}`;
 }
 
+let pendingFailed = [];
+function showFailed() {
+  const el = $("picker");
+  if (!pendingFailed.length) { el.className = ""; el.innerHTML = ""; return; }
+  el.innerHTML = `<h2>לא זוהו אוטומטית. כתוב שם לכל אחד:</h2>` + pendingFailed.map((f, i) => `
+    <div class="frow">
+      <a href="${esc(f.u.href)}" target="_blank" rel="noopener noreferrer">פתיחת קישור ${i + 1}</a>
+      <input type="text" data-fi="${i}" placeholder="שם הסרט" aria-label="שם הסרט לקישור ${i + 1}">
+      <button class="primary" type="button" data-fadd="${i}">הוספה</button>
+    </div>`).join("");
+  el.className = "open";
+  el.onclick = async ev => {
+    const b = ev.target.closest("[data-fadd]");
+    if (!b) return;
+    const i = +b.dataset.fadd, f = pendingFailed[i];
+    const name = el.querySelector(`[data-fi="${i}"]`).value.trim();
+    if (!name) { setStatus("כתוב את שם הסרט ליד הקישור."); return; }
+    b.disabled = true;
+    try {
+      const res = await identify(f.u, name);
+      if (res.fail) { setStatus(await failMessage(f.u, res)); b.disabled = false; return; }
+      const item = await addItem(res.r, f.u, null, res.query, true);
+      if (!item) { setStatus("ההוספה נכשלה. נסה שוב."); b.disabled = false; return; }
+      pendingFailed.splice(i, 1);
+      $("url").value = pendingFailed.map(x => x.u.href).join(" ");
+      setStatus(`נוסף: ${item.title}.`);
+      showFailed();
+    } catch (err) { setStatus("שגיאה: " + err.message); b.disabled = false; }
+  };
+}
+
 // One or many links at once (separated by spaces or new lines)
 async function handleAdd() {
   $("picker").className = ""; $("picker").innerHTML = "";
@@ -418,6 +470,8 @@ async function handleAdd() {
   if (failed.length === 1 && links.length === 1) { parts.push(await failMessage(failed[0].u, failed[0].res)); $("name").focus(); }
   else if (failed.length) parts.push(`${failed.length} קישורים לא זוהו ונשארו בשדה הקישור. אפשר להוסיף כל אחד בנפרד עם שם בשדה השני.`);
   setStatus(parts.join(" "));
+  pendingFailed = failed.filter(f => f.res.fail === "name" || f.res.fail === "nomatch");
+  showFailed();
 }
 
 function showPicker(found, u, idx) {
@@ -890,8 +944,10 @@ $("grid").addEventListener("pointermove", e => {
 $("grid").addEventListener("contextmenu", e => { if (e.target.closest("button.card")) e.preventDefault(); });
 
 $("searchQ").addEventListener("input", () => { selecting = false; naming = false; nameDraft = ""; selected.clear(); armed = null; render(); });
+const updateSum = () => { $("setSum").textContent = "הגדרות: מפתח Google Drive " + (getGKey() ? "(שמור ✓)" : "(לא הוגדר)"); };
 $("gkey").value = getGKey();
-$("saveKey").addEventListener("click", () => { setGKey($("gkey").value.trim()); setStatus($("gkey").value.trim() ? "המפתח נשמר." : "המפתח נמחק."); });
+updateSum();
+$("saveKey").addEventListener("click", () => { setGKey($("gkey").value.trim()); updateSum(); setStatus($("gkey").value.trim() ? "המפתח נשמר." : "המפתח נמחק."); });
 
 render();
 </script>
