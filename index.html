@@ -4,9 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 26)</title>
+<title>הספרייה שלי (גרסה 27)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
+<script>
+// If the page cannot load properly (for example a damaged copy of the file), say so on screen instead of silently doing nothing
+(function () {
+  var msgs = [];
+  function show() {
+    if (!document.body || !msgs.length) return;
+    var d = document.getElementById("__err");
+    if (!d) {
+      d = document.createElement("div"); d.id = "__err";
+      d.style.cssText = "background:#c0445f;color:#fff;padding:10px 14px;font:14px/1.5 sans-serif;direction:rtl;position:relative;z-index:99";
+      document.body.insertBefore(d, document.body.firstChild);
+    }
+    d.textContent = "האתר לא נטען כמו שצריך (" + msgs[msgs.length - 1] + "). העלה מחדש את הקובץ index.html לגיטהאב דרך Add file ואז Upload files, ולא בהדבקה של הקוד.";
+  }
+  window.addEventListener("error", function (e) { if (e.message) { msgs.push(e.message); show(); } });
+  document.addEventListener("DOMContentLoaded", show);
+  setTimeout(function () { if (!window.__appReady) { msgs.push("הקוד לא סיים להיטען"); show(); } }, 3000);
+})();
+</script>
 <style>
   :root { --bg:#16121f; --surface:#231c30; --text:#f3eef8; --muted:#b9aecb; --accent:#ff6b8b; }
   * { box-sizing: border-box; }
@@ -134,7 +153,7 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 26</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 27</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
@@ -1852,4 +1871,74 @@ async function showMovieModal(i) {
     showMovieModal(items.indexOf(m));
   };
   $("wrongBtn").onclick = async () => {
-    $("dlg").close
+    $("dlg").close();
+    setStatus("מחפש אפשרויות אחרות...");
+    try {
+      const q0 = m.query || m.title;
+      const found = await searchTitles(cleanTitle(q0) || q0, extractYear(q0), 14, true);
+      if (!found.length) { setStatus("לא נמצאו אפשרויות אחרות."); return; }
+      showPicker(found, new URL(m.url), i, m.query || m.title);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) { setStatus("החיפוש נכשל: " + err.message); }
+  };
+  $("delBtn").onclick = () => {
+    const [rm] = items.splice(i, 1); rm.deletedAt = Date.now(); trash.unshift(rm);
+    save(); saveTrash(); render(); $("dlg").close();
+    setStatus(`"${rm.title}" הועבר לפח. אפשר לשחזר אותו מלשונית "פח".`);
+  };
+  if (hasMore) {
+    let full = false;
+    $("moreBtn").onclick = () => {
+      full = !full;
+      $("sum").textContent = full ? m.overview : shortSummary(m.overview);
+      $("moreBtn").textContent = full ? "הצג תקציר קצר" : "הצג תקציר מלא";
+    };
+  }
+  if (!$("dlg").open) $("dlg").showModal();
+  const box = $("trailerBox");
+  if (m.trailer === undefined) {
+    try { m.trailer = await findTrailer(m.type, m.id); save(); } catch (err) { m.trailer = null; }
+  }
+  if ($("trailerBox") === box) fillTrailer(m, box);
+}
+
+$("closeBtn").addEventListener("click", () => $("dlg").close());
+$("dlg").addEventListener("click", e => { if (e.target === $("dlg")) $("dlg").close(); });
+$("dlg").addEventListener("close", () => { $("modalBody").innerHTML = ""; });
+
+// Long press on a movie: start selection mode with that movie already selected
+const cancelLP = () => { clearTimeout(lpTimer); lpTimer = null; };
+$("grid").addEventListener("pointerdown", e => {
+  if (view !== "lib" || selecting) return;
+  const c = e.target.closest("button.card[data-i]");
+  if (!c) return;
+  lpFired = false;
+  lpStart = { x: e.clientX, y: e.clientY };
+  cancelLP();
+  lpTimer = setTimeout(() => {
+    const m = items[+c.dataset.i];
+    if (!m) return;
+    lpFired = true;
+    selecting = true;
+    selected.add(m.uid);
+    try { if (navigator.vibrate) navigator.vibrate(30); } catch (err) {}
+    setStatus("מצב בחירה: לחץ על סרטים נוספים כדי לסמן אותם.");
+    render();
+  }, 500);
+});
+$("grid").addEventListener("pointermove", e => {
+  if (lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 10) cancelLP();
+});
+["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, () => {
+  cancelLP();
+  if (lpFired) { lpFired = false; swallowClick = true; setTimeout(() => { swallowClick = false; }, 400); }
+}, true));
+$("grid").addEventListener("contextmenu", e => { if (e.target.closest("button.card")) e.preventDefault(); });
+
+$("searchQ").addEventListener("input", () => { selecting = false; naming = false; nameDraft = ""; selected.clear(); armed = null; render(); });
+
+render();
+window.__appReady = true;
+</script>
+</body>
+</html>
