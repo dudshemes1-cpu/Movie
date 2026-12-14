@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 25)</title>
+<title>הספרייה שלי (גרסה 26)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -114,11 +114,27 @@
   #advPanel[hidden] { display:none; }
   #advPanel label { display:flex; flex-direction:column; gap:4px; font-size:.8rem; color:var(--muted); }
   #advPanel select, #advPanel input { padding:8px; background:var(--bg); color:var(--text); border:1px solid #3a2f4d; border-radius:6px; font:inherit; min-width:0; }
+  #fab { position:fixed; bottom:18px; inset-inline-start:18px; z-index:30; width:52px; height:52px; border-radius:50%; border:0; background:var(--accent); color:#2a0f18; font-size:1.5rem; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.45); }
+  #fab[hidden], #fabMenu[hidden] { display:none; }
+  #fabMenu { position:fixed; bottom:80px; inset-inline-start:18px; z-index:30; display:flex; flex-direction:column; gap:6px; padding:8px; background:var(--surface); border:1px solid #4a3d63; border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,.45); }
+  #fabMenu button { padding:10px 18px; background:none; color:var(--text); border:0; border-radius:8px; font:inherit; text-align:right; cursor:pointer; }
+  #fabMenu button:hover { background:var(--bg); }
+  main { padding-bottom:96px; }
+  .mosaic { display:grid; gap:2px; aspect-ratio:2/3; overflow:hidden; border-radius:6px; background:var(--surface); grid-auto-rows:1fr; }
+  .mosaic.c1 { grid-template-columns:1fr; }
+  .mosaic.c2 { grid-template-columns:1fr 1fr; }
+  .mosaic.c3 { grid-template-columns:repeat(3,1fr); }
+  .card .mosaic img { aspect-ratio:auto; height:100%; border-radius:0; }
+  .groupcard .cap { border-color:var(--accent); }
+  .linkrows { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
+  .linkrow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .linkrow a { text-decoration:none; padding:8px 14px; background:var(--accent); color:#2a0f18; border-radius:8px; font-weight:500; }
+  .linkx { padding:6px 12px; background:none; color:var(--muted); border:1px solid #4a3d63; border-radius:8px; font:inherit; font-size:.85rem; cursor:pointer; }
 </style>
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 25</small></h1>
+  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 26</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
@@ -127,12 +143,14 @@
 </header>
 <div id="status" role="status"></div>
 <section id="picker" aria-live="polite"></section>
-<div class="toolrow"><nav class="tabs" id="tabsBar"></nav><button class="tab" id="selBtn" type="button">בחירה</button></div>
+<div class="toolrow"><nav class="tabs" id="tabsBar"></nav></div>
 <div class="subtabs" id="subTabs" hidden></div>
 <div class="frow nf" id="newFolderRow" hidden><input type="text" id="newFolderName" placeholder="שם התיקייה החדשה" maxlength="60" aria-label="שם התיקייה החדשה"><button class="primary" type="button" id="newFolderOk">יצירה</button><button type="button" id="newFolderCancel">ביטול</button></div>
 <div class="searchrow"><input id="searchQ" type="search" placeholder="חיפוש" aria-label="חיפוש"><button id="advBtn" type="button" aria-label="חיפוש מתקדם" aria-expanded="false">☰</button></div>
 <div id="advPanel" hidden></div>
 <main id="grid"></main>
+<div id="fabMenu" hidden><button type="button" data-fab="select">בחירת סרטים</button><button type="button" data-fab="folder">תיקייה חדשה</button></div>
+<button id="fab" type="button" aria-label="תפריט" aria-expanded="false">☰</button>
 <div id="selBar" class="selbar" hidden></div>
 
 <dialog id="dlg">
@@ -175,16 +193,39 @@ try {
     localStorage.setItem(DEFAULTS_KEY, "1");
   }
 } catch (e) {}
+const GROUPS_KEY = "movie-links-groups-v1";
+let groups = [];
+try { groups = JSON.parse(localStorage.getItem(GROUPS_KEY) || "[]"); } catch (e) { groups = []; }
+const saveGroups = () => { try { localStorage.setItem(GROUPS_KEY, JSON.stringify(groups)); } catch (e) {} };
+// older versions: a movie sat in one folder and left the library; now folders are extra collections and the movie stays in "all movies"
+let migrated = false;
+[...items, ...trash].forEach(m => { if (m.folderId) { m.folderIds = [...new Set([...(m.folderIds || []), m.folderId])]; delete m.folderId; migrated = true; } });
+if (migrated) { save(); saveTrash(); }
 const linksOf = m => (m.links && m.links.length) ? m.links : [{ url: m.url, source: m.source }];
-let auto = null;       // automatic folder: {kind: "genre" | "source", value}
+// automatic folders (by style, source, language): several can be chosen together
+let autoSel = { genre: new Set(), source: new Set(), lang: new Set() };
+const emptyAuto = () => ({ genre: new Set(), source: new Set(), lang: new Set() });
+let genreMode = "all";   // "all": the movie must have every chosen style; "any": at least one
 let openGroup = null;  // which automatic group is open under the tabs
 let adv = { type: "", genre: "", from: "", to: "", source: "", where: "", lang: "" };
 let advOpen = false;
-let forceFolder = null;
-let currentFolder = null, selecting = false, naming = false, nameDraft = "";
+let forceGroup = null;
+let currentFolder = null, currentGroup = null, selecting = false, naming = false, nameDraft = "";
 let lpTimer = null, lpStart = null, lpFired = false, swallowClick = false;
 const selected = new Set();
 let detail = "";
+function linkKey(u) {
+  try {
+    const src = sourceOf(u);
+    if (src === "יוטיוב") { const id = ytId(u); if (id) return "yt:" + id; }
+    if (src === "דרייב") { const id = driveIdOf(u); if (id) return "gd:" + id; }
+    const x = new URL(u.href);
+    ["utm_source", "utm_medium", "utm_campaign", "fbclid", "si", "feature"].forEach(k => x.searchParams.delete(k));
+    return "u:" + x.hostname.replace(/^www\./, "") + x.pathname.replace(/\/+$/, "") + x.search;
+  } catch (e) { return "u:" + (u && u.href); }
+}
+const sameLink = (l, u) => { try { return linkKey(new URL(l.url)) === linkKey(u); } catch (e) { return l.url === u.href; } };
+const findByLink = u => items.find(m => linksOf(m).some(l => sameLink(l, u)));
 const getGKey = () => "AIzaSyA2RtlUZklqUFdvoNOjG5agUPsE-r0fVAU";
 
 async function tmdb(path, params = {}) {
@@ -709,9 +750,10 @@ async function listDriveFolder(id) {
   return { name: meta.name, files: videos.slice(0, 1000), docs, types };
 }
 
-async function addLinkQuiet(u, hint) {
+async function addLinkQuiet(u, hint, docName) {
   let res = await identify(u, hint || "", true);
   if (res.fail && hint) res = await identify(u, "", true);
+  if (res.fail && docName) res = await identify(u, docName, true);
   if (res.fail) return { res };
   const item = await addItem(res.r, u, null, res.query, true, res.note, res.raw);
   return item ? { item, res } : { res: { fail: "add" } };
@@ -731,21 +773,21 @@ async function importDriveFolder(id) {
     const kinds = Object.entries(info.types).map(([t, n]) => `${n} × ${t}`).join(", ");
     return { error: `לא מצאתי קבצי וידאו בתיקייה "${info.name}". ` + (kinds ? `מה שהאתר רואה בה: ${kinds}.` : "התיקייה נראית ריקה לאתר, כנראה היא לא משותפת ל\"כל מי שיש לו הקישור\".") };
   }
-  let folder = folders.find(f => f.name === info.name);
+  let folder = groups.find(g => g.name === info.name);
   const isNew = !folder;
-  if (isNew) { folder = { id: newUid(), name: info.name }; folders.push(folder); saveFolders(); }
+  if (isNew) { folder = { id: newUid(), name: info.name }; groups.push(folder); saveGroups(); }
   const out = { folderName: info.name, added: [], failed: [], dups: 0, low: false };
-  const isDup = href => items.some(m => linksOf(m).some(l => l.url === href));
-  forceFolder = folder.id;
+  forceGroup = folder.id;
   try {
     for (let k = 0; k < info.files.length; k++) {
       const f = info.files[k];
       const fu = new URL(`https://drive.google.com/file/d/${f.id}/view`);
-      if (isDup(fu.href)) { out.dups++; continue; }
+      const ex = findByLink(fu);
+      if (ex) { if (!ex.groupId) { ex.groupId = folder.id; save(); } out.dups++; continue; }
       setStatus(`מייבא את "${info.name}": ${k + 1} מתוך ${info.files.length}...`);
       const ms = f.videoMediaMetadata && +f.videoMediaMetadata.durationMillis;
       evidenceCache.set(fu.href, { text: f.description || "", durationMin: ms ? ms / 60000 : null, subs: f.subLangs || [] });
-      const miss = res => out.failed.push({ u: fu, res, hint: f.name, folderId: folder.id });
+      const miss = res => out.failed.push({ u: fu, res, hint: f.name, groupId: folder.id });
       try {
         const res = await identify(fu, f.name, true);
         if (res.fail) { miss(res); continue; }
@@ -758,16 +800,17 @@ async function importDriveFolder(id) {
       const exp = await expandDocument(new URL(`https://drive.google.com/file/d/${d.id}/view`));
       if (!Array.isArray(exp)) continue;
       for (const e of exp) {
-        if (isDup(e.u.href)) { out.dups++; continue; }
+        const ex2 = findByLink(e.u);
+        if (ex2) { if (!ex2.groupId) { ex2.groupId = folder.id; save(); } out.dups++; continue; }
         try {
-          const r2 = await addLinkQuiet(e.u, e.hint);
+          const r2 = await addLinkQuiet(e.u, e.hint, e.docName || d.name.replace(/\.[a-z0-9]{2,4}$/i, ""));
           if (r2.item) { out.added.push(r2.item); if (r2.res.low) out.low = true; }
-          else out.failed.push({ u: e.u, res: r2.res, hint: e.hint, folderId: folder.id });
-        } catch (err) { out.failed.push({ u: e.u, res: { fail: "error", msg: err.message }, hint: e.hint, folderId: folder.id }); }
+          else out.failed.push({ u: e.u, res: r2.res, hint: e.hint, groupId: folder.id });
+        } catch (err) { out.failed.push({ u: e.u, res: { fail: "error", msg: err.message }, hint: e.hint, groupId: folder.id }); }
       }
     }
-  } finally { forceFolder = null; }
-  if (isNew && !out.added.length && !out.failed.length) { folders = folders.filter(f => f.id !== folder.id); saveFolders(); }
+  } finally { forceGroup = null; }
+  if (isNew && !out.added.length && !out.failed.length && !items.some(m => m.groupId === folder.id)) { groups = groups.filter(g => g.id !== folder.id); saveGroups(); }
   return out;
 }
 
@@ -792,12 +835,12 @@ function showFailed() {
     try {
       const res = await identify(f.u, name);
       if (res.fail) { setStatus(await failMessage(f.u, res)); b.disabled = false; return; }
-      forceFolder = f.folderId || null;
+      forceGroup = f.groupId || null;
       let item = null;
-      try { item = await addItem(res.r, f.u, null, res.query, true, res.note); } finally { forceFolder = null; }
+      try { item = await addItem(res.r, f.u, null, res.query, true, res.note); } finally { forceGroup = null; }
       if (!item) { setStatus("ההוספה נכשלה. נסה שוב."); b.disabled = false; return; }
       pendingFailed.splice(i, 1);
-      $("url").value = pendingFailed.filter(x => !x.folderId).map(x => x.u.href).join(" ");
+      $("url").value = pendingFailed.filter(x => !x.groupId).map(x => x.u.href).join(" ");
       setStatus(`נוסף: ${item.title}.`);
       showFailed();
     } catch (err) { setStatus("שגיאה: " + err.message); b.disabled = false; }
@@ -920,7 +963,7 @@ async function readDocxFromUrl(href) {
 }
 
 // null = not a document; array = the links found inside it; {error} = could not be read
-async function expandDocument(u) {
+async function expandDocumentRaw(u) {
   try {
     if (u.hostname === "docs.google.com") {
       const id = (u.pathname.match(/\/document\/d\/([\w-]+)/) || [])[1];
@@ -939,6 +982,20 @@ async function expandDocument(u) {
     if (/\.docx$/i.test(u.pathname)) return await readDocxFromUrl(u.href);
   } catch (e) { return { error: e.message }; }
   return null;
+}
+
+async function expandDocument(u) {
+  const r = await expandDocumentRaw(u);
+  if (!Array.isArray(r)) return r;
+  let name = "";
+  try {
+    if (sourceOf(u) === "דרייב") { const m = await driveMeta(driveIdOf(u)); name = (m && m.name) || ""; }
+    else if (u.hostname === "docs.google.com") { const id = (u.pathname.match(/\/document\/d\/([\w-]+)/) || [])[1]; if (id) { const m = await driveMeta(id); name = (m && m.name) || ""; } }
+    else name = decodeURIComponent(u.pathname.split("/").pop() || "");
+  } catch (e) {}
+  const dn = name.replace(/\.[a-z0-9]{2,4}$/i, "").trim();
+  r.forEach(e => { e.docName = dn; });
+  return r;
 }
 
 const LANGS = [["עברית", "עברית|hebrew|heb"], ["אנגלית", "אנגלית|english|eng"], ["ערבית", "ערבית|arabic|ara"], ["רוסית", "רוסית|russian|rus"], ["צרפתית", "צרפתית|french|fre|fra"], ["ספרדית", "ספרדית|spanish|spa"], ["גרמנית", "גרמנית|german|ger|deu"], ["איטלקית", "איטלקית|italian|ita"], ["פורטוגזית", "פורטוגזית|portuguese|por"], ["טורקית", "טורקית|turkish|tur"], ["יפנית", "יפנית|japanese|jpn"], ["קוריאנית", "קוריאנית|korean|kor"], ["סינית", "סינית|chinese|chi|zho"], ["הינדית", "הינדית|hindi|hin"]];
@@ -1033,19 +1090,20 @@ async function handleAdd() {
 
   const plainTotal = queue.filter(q => !driveFolderId(q.u)).length;
   for (let k = 0; k < queue.length; k++) {
-    const { u, hint } = queue[k];
+    const { u, hint, docName } = queue[k];
     const fid = driveFolderId(u);
     if (fid) {
       const out = await importDriveFolder(fid);
       if (out.error) failed.push({ u, res: { fail: "folder", msg: out.error } }); else folderReports.push(out);
       continue;
     }
-    if (items.some(m => linksOf(m).some(l => l.url === u.href))) { dups.push(u); continue; }
+    if (findByLink(u)) { dups.push(u); continue; }
     const multi = queue.length > 1;
     setStatus(multi ? `מעבד קישור ${k + 1} מתוך ${queue.length}...` : "קורא את שם הסרט מהקישור...");
     try {
       let res = await identify(u, hint || (queue.length === 1 ? manual : ""), multi);
       if (res.fail && hint) res = await identify(u, "", multi);
+      if (res.fail && docName) res = await identify(u, docName, multi);
       if (res.fail) { failed.push({ u, res, hint }); continue; }
       const item = await addItem(res.r, u, null, res.query, true, res.note, res.raw);
       if (item) {
@@ -1120,6 +1178,27 @@ async function findTrailer(type, id) {
   return null;
 }
 
+// Movies that belong to the same series (Moana 1 and Moana 2) are gathered into one folder inside "all movies"
+function cleanCollectionName(n) {
+  return (n || "").replace(/\s*[-–:]?\s*(?:אוסף|קולקציה|סדרת הסרטים|collection|saga|trilogy|franchise)\s*$/i, "").replace(/^(?:אוסף|קולקציית)\s+/i, "").trim() || n;
+}
+function syncCollections() {
+  const by = {};
+  items.forEach(m => { if (m.collection && m.collection.id && !m.noAutoGroup) (by[m.collection.id] = by[m.collection.id] || []).push(m); });
+  let changed = false;
+  for (const [cid, list] of Object.entries(by)) {
+    const gid = "col" + cid;
+    let g = groups.find(x => x.id === gid);
+    const eligible = list.filter(m => !m.groupId || m.groupId === gid);
+    if (eligible.length < 2 && !g) continue;
+    if (!g) { g = { id: gid, name: cleanCollectionName(list[0].collection.name), auto: true }; groups.push(g); changed = true; }
+    eligible.forEach(m => { if (m.groupId !== gid) { m.groupId = gid; changed = true; } });
+  }
+  const before = groups.length;
+  groups = groups.filter(g => !g.auto || items.some(m => m.groupId === g.id));
+  if (changed || groups.length !== before) { save(); saveGroups(); }
+}
+
 async function addItem(r, u, idx, query, quiet, note, raw) {
   setStatus("מוסיף...");
   try {
@@ -1131,8 +1210,9 @@ async function addItem(r, u, idx, query, quiet, note, raw) {
       const same = items.find(m => m.id === r.id && m.type === type);
       if (same) {
         const ls = linksOf(same).slice();
-        if (!ls.some(l => l.url === u.href)) ls.push({ url: u.href, source: sourceOf(u) });
+        if (!ls.some(l => sameLink(l, u))) ls.push({ url: u.href, source: sourceOf(u) });
         same.links = ls;
+        if (forceGroup && !same.groupId) same.groupId = forceGroup;
         same.lang = mergeLang(same.lang && !same.lang.unknown ? same.lang : null, buildLang(raw, ev, r));
         save(); render();
         if (!quiet) { $("addForm").reset(); setStatus(`נוסף עוד קישור לסרט "${same.title}". עכשיו יש לו ${ls.length} קישורים.`); }
@@ -1152,7 +1232,10 @@ async function addItem(r, u, idx, query, quiet, note, raw) {
     const old = (idx != null && items[idx]) ? items[idx] : null;
     const item = {
       uid: old ? old.uid : newUid(),
-      folderId: old ? old.folderId : (forceFolder || currentFolder || undefined),
+      folderIds: old ? (old.folderIds || []) : (currentFolder ? [currentFolder] : []),
+      groupId: old ? old.groupId : (forceGroup || currentGroup || undefined),
+      noAutoGroup: old ? old.noAutoGroup : undefined,
+      collection: he.belongs_to_collection ? { id: he.belongs_to_collection.id, name: he.belongs_to_collection.name } : null,
       id: r.id, type, query: query || "", note: note || "", tagline: he.tagline || "", trailer,
       title: he.title || he.name,
       year: (he.release_date || he.first_air_date || "").slice(0, 4),
@@ -1164,6 +1247,7 @@ async function addItem(r, u, idx, query, quiet, note, raw) {
       url: old ? old.url : u.href, source: old ? old.source : sourceOf(u)
     };
     if (idx != null) items[idx] = item; else items.unshift(item);
+    syncCollections();
     save(); render();
     if (!quiet) { $("addForm").reset(); setStatus(idx != null ? `הוחלף ל: ${item.title}` : `נוסף: ${item.title}.`); }
     return item;
@@ -1183,11 +1267,34 @@ function shortSummary(t) {
   return out.length > 260 ? short(out, 240) : out;
 }
 
-const matchAuto = m => !auto ? true : auto.kind === "genre" ? (m.genres || []).includes(auto.value) : linksOf(m).some(l => l.source === auto.value);
+const autoActive = () => autoSel.genre.size > 0 || autoSel.source.size > 0 || autoSel.lang.size > 0;
+function matchAuto(m) {
+  if (autoSel.genre.size) {
+    const g = m.genres || [], want = [...autoSel.genre];
+    if (!(genreMode === "all" ? want.every(x => g.includes(x)) : want.some(x => g.includes(x)))) return false;
+  }
+  if (autoSel.source.size && !linksOf(m).some(l => autoSel.source.has(l.source))) return false;
+  if (autoSel.lang.size) {
+    const L = m.lang || {}, ok = [];
+    if (autoSel.lang.has("dub")) ok.push(L.dub === "עברית");
+    if (autoSel.lang.has("sub")) ok.push((L.subs || []).includes("עברית"));
+    if (!ok.some(Boolean)) return false;
+  }
+  return true;
+}
+function autoLabel() {
+  const parts = [];
+  if (autoSel.genre.size) parts.push("סגנון: " + [...autoSel.genre].join(genreMode === "all" ? " + " : " / "));
+  if (autoSel.source.size) parts.push("מקור: " + [...autoSel.source].join(" / "));
+  if (autoSel.lang.size) parts.push([...autoSel.lang].map(k => k === "dub" ? "מדובבים לעברית" : "מתורגמים לעברית").join(" / "));
+  return parts.join(" | ");
+}
+const inFolder = (m, id) => (m.folderIds || []).includes(id);
 function visibleItems() {
-  if (currentFolder) return items.filter(m => m.folderId === currentFolder);
-  if (auto) return items.filter(matchAuto);
-  return items.filter(m => !m.folderId);
+  if (currentFolder) return items.filter(m => inFolder(m, currentFolder));
+  if (currentGroup) return items.filter(m => m.groupId === currentGroup);
+  if (autoActive()) return items.filter(matchAuto);
+  return items.filter(m => !m.groupId);
 }
 
 function cardHTML(m) {
@@ -1208,20 +1315,35 @@ function cardHTML(m) {
     </button>`;
 }
 
+// A folder inside "all movies": shows the posters of the movies in it
+function groupCardHTML(g, ms) {
+  const pics = ms.filter(m => m.poster).slice(0, 9);
+  const cols = pics.length <= 1 ? 1 : pics.length <= 4 ? 2 : 3;
+  const mosaic = pics.length
+    ? `<div class="mosaic c${cols}">${pics.map(m => `<img src="${IMG}${m.poster}" alt="" loading="lazy">`).join("")}</div>`
+    : `<div class="noimg">תיקייה</div>`;
+  return `<button class="card groupcard" data-group="${g.id}">${mosaic}<div class="cap"><h3>${esc(g.name)}</h3><span class="sub">תיקייה</span></div></button>`;
+}
+
 function renderLib() {
   const vis = visibleItems();
   let html = "";
   if (currentFolder) {
     const f = folders.find(x => x.id === currentFolder);
-    html += `<div class="fbar"><strong>${esc(f.name)}</strong><span>${vis.length} פריטים</span><button class="danger" data-act="delfolder">${armed === "delfolder" ? "בטוח? לחץ שוב" : "פירוק התיקייה"}</button></div>`;
-  } else if (auto) {
-    html += `<div class="fbar"><strong>${auto.kind === "genre" ? "סוג" : "מקור"}: ${esc(auto.value)}</strong><span>${vis.length} פריטים</span><button data-act="clearauto">הצג הכול</button></div>`;
+    html += `<div class="fbar"><strong>${esc(f ? f.name : "")}</strong><button class="danger" data-act="delfolder">${armed === "delfolder" ? "בטוח? לחץ שוב" : "מחיקת התיקייה"}</button></div>`;
+  } else if (currentGroup) {
+    const g = groups.find(x => x.id === currentGroup);
+    html += `<div class="fbar"><strong>${esc(g ? g.name : "")}</strong><button data-act="back">חזרה לכל הסרטים</button><button class="danger" data-act="delgroup">${armed === "delgroup" ? "בטוח? לחץ שוב" : "פירוק התיקייה"}</button></div>`;
+  } else if (autoActive()) {
+    html += `<div class="fbar"><strong>${esc(autoLabel())}</strong><button data-act="clearauto">הצג הכול</button></div>`;
+  } else {
+    groups.forEach(g => { const ms = items.filter(m => m.groupId === g.id); if (ms.length) html += groupCardHTML(g, ms); });
   }
   html += vis.map(cardHTML).join("");
-  if (!vis.length) {
-    html += currentFolder ? `<p class="empty">התיקייה ריקה. בספרייה לחץ על "בחירה", בחר סרטים ואז "העברה לתיקייה".</p>`
-      : auto ? `<p class="empty">אין כאן סרטים.</p>`
-      : items.length ? `<p class="empty">כל הסרטים נמצאים בתיקיות. אפשר לפתוח אותן בלשוניות שלמעלה.</p>`
+  if (!vis.length && !html.includes("groupcard")) {
+    html += currentFolder ? `<p class="empty">התיקייה ריקה. כדי להוסיף אליה סרטים: ☰ למטה, "בחירת סרטים", סמן סרטים ובחר "הוספה לתיקייה".</p>`
+      : currentGroup ? `<p class="empty">התיקייה ריקה.</p>`
+      : autoActive() ? `<p class="empty">אין סרטים שמתאימים לבחירה.</p>`
       : `<p class="empty">עוד אין כלום כאן. הדבק קישור למעלה כדי להוסיף את הסרט או הסדרה הראשונים.</p>`;
   }
   $("grid").innerHTML = html;
@@ -1239,11 +1361,11 @@ function renderSelBar() {
     return;
   }
   const opts = folders.filter(f => f.id !== currentFolder).map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("")
-    + (currentFolder ? `<option value="__root">הוצאה מהתיקייה</option>` : "");
+    + ((currentFolder || currentGroup) ? `<option value="__out">הוצאה מהתיקייה</option>` : "");
   bar.innerHTML = `<span>${n} נבחרו</span>
     <button type="button" data-sel="all">בחר הכול</button>
     <button type="button" data-sel="newfolder" ${n ? "" : "disabled"}>תיקייה חדשה</button>
-    ${opts ? `<select id="moveSel" aria-label="העברה לתיקייה" ${n ? "" : "disabled"}><option value="">העברה לתיקייה...</option>${opts}</select>` : ""}
+    ${opts ? `<select id="moveSel" aria-label="הוספה לתיקייה" ${n ? "" : "disabled"}><option value="">הוספה לתיקייה...</option>${opts}</select>` : ""}
     <button class="danger" type="button" data-sel="trash" ${n ? "" : "disabled"}>העברה לפח</button>
     <button type="button" data-sel="exit">סיום</button>`;
 }
@@ -1258,18 +1380,25 @@ function createFolderFromSelection() {
   if (!list.length) { setStatus("לא נבחרו סרטים."); return; }
   const f = { id: newUid(), name };
   folders.push(f);
-  list.forEach(m => { m.folderId = f.id; });
+  list.forEach(m => { m.folderIds = [...new Set([...(m.folderIds || []), f.id])]; });
   save(); saveFolders();
-  setStatus(`נוצרה התיקייה "${name}" עם ${list.length} פריטים.`);
+  setStatus(`נוצרה התיקייה "${name}" עם ${list.length} פריטים. הם נשארו גם ב"כל הסרטים".`);
   exitSelect();
 }
 
 function moveSelected(target) {
   const list = selectedItems();
-  const f = folders.find(x => x.id === target);
-  list.forEach(m => { if (target === "__root") delete m.folderId; else m.folderId = target; });
-  save();
-  setStatus(target === "__root" ? `${list.length} פריטים הוצאו מהתיקייה.` : `${list.length} פריטים הועברו לתיקייה "${f ? f.name : ""}".`);
+  if (target === "__out") {
+    if (currentFolder) list.forEach(m => { m.folderIds = (m.folderIds || []).filter(x => x !== currentFolder); });
+    else { const g = groups.find(x => x.id === currentGroup); list.forEach(m => { delete m.groupId; if (g && g.auto) m.noAutoGroup = true; }); }
+    save();
+    setStatus(`${list.length} פריטים הוצאו מהתיקייה. הם נשארו ב"כל הסרטים".`);
+  } else {
+    const f = folders.find(x => x.id === target);
+    list.forEach(m => { m.folderIds = [...new Set([...(m.folderIds || []), target])]; });
+    save();
+    setStatus(`${list.length} פריטים נוספו לתיקייה "${f ? f.name : ""}", והם נשארו גם ב"כל הסרטים".`);
+  }
   exitSelect();
 }
 
@@ -1360,9 +1489,10 @@ function passAdv(m, kind) {
   if (adv.from && y < +adv.from) return false;
   if (adv.to && y > +adv.to) return false;
   if (adv.source && !linksOf(m).some(l => l.source === adv.source)) return false;
-  if (adv.where === "lib" && !(kind === "item" && !m.folderId)) return false;
+  if (adv.where === "lib" && kind !== "item") return false;
   if (adv.where === "trash" && kind !== "trash") return false;
-  if (adv.where.startsWith("f:") && !(kind === "item" && m.folderId === adv.where.slice(2))) return false;
+  if (adv.where.startsWith("f:") && !(kind === "item" && inFolder(m, adv.where.slice(2)))) return false;
+  if (adv.where.startsWith("g:") && !(kind === "item" && m.groupId === adv.where.slice(2))) return false;
   const L = m.lang || {}, subs = L.subs || [];
   if (adv.lang === "orighe" && L.orig !== "he") return false;
   if (adv.lang === "dubhe" && L.dub !== "עברית") return false;
@@ -1374,30 +1504,33 @@ function passAdv(m, kind) {
 
 function renderSearch() {
   const raw = searchRaw(), q = normQ(raw), filt = advActive();
-  const folderName = id => { const f = folders.find(x => x.id === id); return f ? f.name : ""; };
+  const placeOf = m => {
+    const g = groups.find(x => x.id === m.groupId);
+    const fs = (m.folderIds || []).map(id => folders.find(f => f.id === id)).filter(Boolean).map(f => f.name);
+    return (g ? `בכל הסרטים, בתיקייה "${g.name}"` : "בכל הסרטים") + (fs.length ? ` | גם ב: ${fs.join(", ")}` : "");
+  };
   const hits = [];
   items.forEach(m => {
     if (!passAdv(m, "item")) return;
     const sc = q ? itemScore(q, m) : 1;
-    if (sc) hits.push({ kind: "item", ref: m.uid, m, sc, where: m.folderId && folderName(m.folderId) ? `בתיקייה "${folderName(m.folderId)}"` : "בספרייה" });
+    if (sc) hits.push({ kind: "item", ref: m.uid, m, sc, where: placeOf(m) });
   });
   trash.forEach(m => {
     if (!passAdv(m, "trash")) return;
     const sc = q ? itemScore(q, m) : 1;
-    if (sc) hits.push({ kind: "trash", ref: m.uid, m, sc, where: "בפח" + (m.folderId && folderName(m.folderId) ? ` (היה בתיקייה "${folderName(m.folderId)}")` : "") });
+    if (sc) hits.push({ kind: "trash", ref: m.uid, m, sc, where: "בפח" });
   });
-  if (q && !filt) folders.forEach(f => {
-    const sc = matchScore(q, f.name);
-    if (sc) hits.push({ kind: "folder", ref: f.id, f, sc, where: "תיקייה" });
-  });
+  if (q && !filt) {
+    folders.forEach(f => { const sc = matchScore(q, f.name); if (sc) hits.push({ kind: "folder", ref: f.id, f, sc, where: "תיקייה" }); });
+    groups.forEach(g => { const sc = matchScore(q, g.name); if (sc) hits.push({ kind: "group", ref: g.id, f: g, sc, where: "תיקייה בכל הסרטים" }); });
+  }
   hits.sort((a, b) => b.sc - a.sc);
   const label = raw ? `עבור "${esc(raw)}"${filt ? " ועם המסננים" : ""}` : "לפי המסננים";
   let html = `<div class="fbar"><strong>${hits.length ? hits.length + " תוצאות" : "אין תוצאות"} ${label}</strong><button data-act="clearsearch">ניקוי חיפוש</button></div>`;
   if (!hits.length) html += `<p class="empty">לא נמצא כלום. נסה לכתוב רק חלק מהשם, או לשנות את המסננים.</p>`;
   html += hits.map(h => {
-    if (h.kind === "folder") {
-      const n = items.filter(m => m.folderId === h.f.id).length;
-      return `<button class="card hit" data-go="folder" data-ref="${h.ref}"><div class="noimg">תיקייה</div><div class="cap"><h3>${esc(h.f.name)}</h3><span class="sub">${n} פריטים</span><br><span class="badge">${h.where}</span></div></button>`;
+    if (h.kind === "folder" || h.kind === "group") {
+      return `<button class="card hit" data-go="${h.kind}" data-ref="${h.ref}"><div class="noimg">תיקייה</div><div class="cap"><h3>${esc(h.f.name)}</h3><span class="badge">${h.where}</span></div></button>`;
     }
     const m = h.m;
     return `<button class="card hit" data-go="${h.kind}" data-ref="${h.ref}">
@@ -1421,11 +1554,12 @@ function highlightCard(uid) {
 function goTo(kind, ref) {
   $("searchQ").value = "";
   resetAdv();
-  armed = null; auto = null;
+  armed = null; autoSel = emptyAuto(); currentGroup = null;
   if (kind === "folder") { view = "lib"; currentFolder = ref; render(); window.scrollTo({ top: 0 }); return; }
+  if (kind === "group") { view = "lib"; currentFolder = null; currentGroup = ref; render(); window.scrollTo({ top: 0 }); return; }
   if (kind === "trash") { view = "trash"; currentFolder = null; render(); highlightCard(ref); return; }
   const m = items.find(x => x.uid === ref);
-  view = "lib"; currentFolder = m && m.folderId ? m.folderId : null;
+  view = "lib"; currentFolder = null; currentGroup = m && m.groupId ? m.groupId : null;
   render(); highlightCard(ref);
 }
 
@@ -1437,46 +1571,51 @@ function countBy(fn) {
 const genresPresent = () => countBy(m => m.genres || []);
 const sourcesPresent = () => countBy(m => [...new Set(linksOf(m).map(l => l.source))]);
 
-// Tabs next to "library" and "trash": one per folder, plus automatic folders by genre and by source
+// Tabs next to "all movies" and "trash": one per folder, plus automatic folders by style, source and language
 function renderTabs() {
   const t = (on, attrs, label) => `<button class="tab${on ? " on" : ""}" type="button" ${attrs}>${label}</button>`;
-  const inLib = view === "lib" && !currentFolder && !auto;
-  let h = t(inLib, 'data-tab="lib"', "הספרייה") + t(view === "trash", 'data-tab="trash"', trash.length ? `פח (${trash.length})` : "פח");
+  const inLib = view === "lib" && !currentFolder && !autoActive();
+  let h = t(inLib, 'data-tab="lib"', "כל הסרטים") + t(view === "trash", 'data-tab="trash"', trash.length ? `פח (${trash.length})` : "פח");
   folders.forEach(f => { h += t(view === "lib" && currentFolder === f.id, `data-tab="folder" data-id="${f.id}"`, esc(f.name)); });
-  h += t(false, 'data-tab="newfolder" aria-label="תיקייה חדשה"', "＋");
-  h += t(openGroup === "genre" || (auto && auto.kind === "genre"), 'data-tab="group" data-g="genre"', "לפי סוג ▾");
-  h += t(openGroup === "source" || (auto && auto.kind === "source"), 'data-tab="group" data-g="source"', "לפי מקור ▾");
+  h += t(openGroup === "genre" || autoSel.genre.size > 0, 'data-tab="group" data-g="genre"', "לפי סגנון ▾");
+  h += t(openGroup === "source" || autoSel.source.size > 0, 'data-tab="group" data-g="source"', "לפי מקור ▾");
+  h += t(openGroup === "lang" || autoSel.lang.size > 0, 'data-tab="group" data-g="lang"', "לפי שפה ▾");
   $("tabsBar").innerHTML = h;
   const sub = $("subTabs");
   if (!openGroup) { sub.hidden = true; sub.innerHTML = ""; return; }
-  const list = openGroup === "genre" ? genresPresent() : sourcesPresent();
+  let chips = "";
+  if (openGroup === "lang") {
+    chips = [["dub", "מדובבים לעברית"], ["sub", "מתורגמים לעברית (כתוביות)"]].map(([k, l]) => t(autoSel.lang.has(k), `data-tab="auto" data-kind="lang" data-v="${k}"`, l)).join("");
+  } else {
+    const list = openGroup === "genre" ? genresPresent() : sourcesPresent();
+    chips = list.map(([v]) => t(autoSel[openGroup].has(v), `data-tab="auto" data-kind="${openGroup}" data-v="${esc(v)}"`, esc(v))).join("");
+    if (openGroup === "genre" && autoSel.genre.size >= 2) chips += t(false, 'data-tab="mode"', genreMode === "all" ? "התאמה: כל הסגנונות ⇄" : "התאמה: אחד מהם ⇄");
+  }
   sub.hidden = false;
-  sub.innerHTML = list.length
-    ? list.map(([v, n]) => t(auto && auto.kind === openGroup && auto.value === v, `data-tab="auto" data-kind="${openGroup}" data-v="${esc(v)}"`, `${esc(v)} (${n})`)).join("")
-    : `<span class="empty">עוד אין כאן כלום.</span>`;
+  sub.innerHTML = chips || `<span class="empty">עוד אין כאן כלום.</span>`;
 }
 
 function renderAdv() {
   const sel = (k, label, opts) => `<label>${label}<select data-k="${k}">${opts.map(([v, tx]) => `<option value="${esc(v)}"${adv[k] === v ? " selected" : ""}>${esc(tx)}</option>`).join("")}</select></label>`;
   $("advPanel").innerHTML =
     sel("type", "סוג", [["", "הכול"], ["movie", "סרט"], ["tv", "סדרה"]]) +
-    sel("genre", "ז'אנר", [["", "הכול"], ...genresPresent().map(([g]) => [g, g])]) +
+    sel("genre", "סגנון", [["", "הכול"], ...genresPresent().map(([g]) => [g, g])]) +
     `<label>משנה<input data-k="from" type="number" inputmode="numeric" min="1900" max="2100" value="${esc(adv.from)}"></label>` +
     `<label>עד שנה<input data-k="to" type="number" inputmode="numeric" min="1900" max="2100" value="${esc(adv.to)}"></label>` +
     sel("source", "מקור", [["", "הכול"], ...sourcesPresent().map(([x]) => [x, x])]) +
-    sel("where", "מיקום", [["", "הכול"], ["lib", "הספרייה"], ["trash", "הפח"], ...folders.map(f => ["f:" + f.id, "תיקייה: " + f.name])]) +
+    sel("where", "מיקום", [["", "הכול"], ["lib", "כל הסרטים"], ["trash", "הפח"], ...folders.map(f => ["f:" + f.id, "תיקייה: " + f.name]), ...groups.map(g => ["g:" + g.id, "תיקייה בכל הסרטים: " + g.name])]) +
     sel("lang", "שפה וכתוביות", [["", "הכול"], ["orighe", "בעברית (שפת המקור)"], ["dubhe", "מדובב לעברית"], ["subhe", "כתוביות בעברית"], ["subother", "כתוביות בשפה אחרת"], ["none", "לא זוהו כתוביות או דיבוב"]]) +
     `<button type="button" class="danger" data-reset="1">איפוס מסננים</button>`;
 }
 
 function render() {
   if (currentFolder && !folders.find(f => f.id === currentFolder)) currentFolder = null;
+  if (currentGroup && !groups.find(g => g.id === currentGroup)) currentGroup = null;
   renderTabs();
   const searching = searchActive();
   $("advBtn").classList.toggle("on", advActive());
-  $("selBtn").hidden = view !== "lib" || searching;
-  $("selBtn").textContent = selecting ? "ביטול בחירה" : "בחירה";
-  $("selBtn").classList.toggle("on", selecting);
+  $("fab").hidden = selecting;
+  if (selecting) $("fabMenu").hidden = true;
   if (searching) renderSearch(); else if (view === "trash") renderTrash(); else renderLib();
   renderSelBar();
 }
@@ -1491,21 +1630,23 @@ $("tabsBar").addEventListener("click", e => {
   const b = e.target.closest("[data-tab]");
   if (!b) return;
   const k = b.dataset.tab;
-  if (k === "newfolder") { $("newFolderRow").hidden = false; $("newFolderName").focus(); return; }
   if (k === "group") { openGroup = openGroup === b.dataset.g ? null : b.dataset.g; renderTabs(); return; }
   resetNav();
-  auto = null;
+  autoSel = emptyAuto(); currentGroup = null;
   if (k === "lib") { view = "lib"; currentFolder = null; openGroup = null; }
   else if (k === "trash") { view = "trash"; currentFolder = null; openGroup = null; }
   else if (k === "folder") { view = "lib"; currentFolder = b.dataset.id; openGroup = null; }
   render();
 });
 $("subTabs").addEventListener("click", e => {
-  const b = e.target.closest('[data-tab="auto"]');
+  const b = e.target.closest("[data-tab]");
   if (!b) return;
+  if (b.dataset.tab === "mode") { genreMode = genreMode === "all" ? "any" : "all"; render(); return; }
+  if (b.dataset.tab !== "auto") return;
   resetNav();
-  view = "lib"; currentFolder = null;
-  auto = { kind: b.dataset.kind, value: b.dataset.v };
+  view = "lib"; currentFolder = null; currentGroup = null;
+  const set = autoSel[b.dataset.kind], v = b.dataset.v;
+  if (set.has(v)) set.delete(v); else set.add(v);
   render();
 });
 function createEmptyFolder() {
@@ -1515,7 +1656,7 @@ function createEmptyFolder() {
   const f = { id: newUid(), name };
   folders.push(f); saveFolders();
   $("newFolderName").value = ""; $("newFolderRow").hidden = true;
-  resetNav(); auto = null; view = "lib"; currentFolder = f.id;
+  resetNav(); autoSel = emptyAuto(); currentGroup = null; view = "lib"; currentFolder = f.id;
   render();
   setStatus(`נוצרה התיקייה "${name}".`);
 }
@@ -1543,20 +1684,40 @@ async function backfillMeta() {
   let changed = false;
   items.forEach(m => { if (!m.links) { m.links = linksOf(m); changed = true; } });
   let n = 0;
-  for (const m of items.filter(x => !x.genres)) {
+  for (const m of items.filter(x => !x.genres || (x.type === "movie" && x.collection === undefined))) {
     try {
       const d = await tmdb(`/${m.type}/${m.id}`, { language: "he-IL" });
       m.genres = (d.genres || []).map(g => g.name);
+      m.collection = d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name } : null;
       if (!m.lang) m.lang = { dub: "", subs: [], hard: false, side: false, audio: "", orig: d.original_language || "", unknown: true };
       changed = true;
       if (++n % 5 === 0) { save(); render(); }
     } catch (e) { break; }
     await new Promise(r => setTimeout(r, 200));
   }
+  syncCollections();
   if (changed) { save(); render(); }
 }
 
-$("selBtn").addEventListener("click", () => { if (selecting) exitSelect(); else { selecting = true; render(); } });
+// the ☰ button at the bottom: choose movies, or make a new folder
+function openNewFolderRow() { $("newFolderRow").hidden = false; $("newFolderName").focus(); $("newFolderRow").scrollIntoView({ block: "center", behavior: "smooth" }); }
+$("fab").addEventListener("click", () => {
+  const open = $("fabMenu").hidden;
+  $("fabMenu").hidden = !open;
+  $("fab").setAttribute("aria-expanded", String(open));
+});
+$("fabMenu").addEventListener("click", e => {
+  const b = e.target.closest("[data-fab]");
+  if (!b) return;
+  $("fabMenu").hidden = true;
+  $("fab").setAttribute("aria-expanded", "false");
+  if (b.dataset.fab === "select") {
+    if (searchActive()) { $("searchQ").value = ""; resetAdv(); }
+    view = "lib"; selecting = true; render();
+    setStatus("לחץ על סרטים כדי לסמן אותם.");
+  } else openNewFolderRow();
+});
+document.addEventListener("click", e => { if (!e.target.closest("#fab, #fabMenu")) { $("fabMenu").hidden = true; $("fab").setAttribute("aria-expanded", "false"); } });
 $("selBar").addEventListener("click", e => {
   const b = e.target.closest("[data-sel]");
   if (!b || b.disabled) return;
@@ -1595,26 +1756,35 @@ $("grid").addEventListener("click", async e => {
     const act = actEl.dataset.act, i = +actEl.dataset.i;
     if (act === "restore") {
       const [m] = trash.splice(i, 1); delete m.deletedAt;
-      if (m.folderId && !folders.find(f => f.id === m.folderId)) delete m.folderId;
+      m.folderIds = (m.folderIds || []).filter(id => folders.some(f => f.id === id));
+      if (m.groupId && !groups.some(g => g.id === m.groupId)) delete m.groupId;
       items.unshift(m); save(); saveTrash(); armed = null; render();
       setStatus(`"${m.title}" שוחזר לספרייה.`);
     } else if (act === "purge") {
       if (armed === "purge" + i) { trash.splice(i, 1); saveTrash(); armed = null; render(); setStatus("נמחק לצמיתות."); }
       else arm("purge" + i);
     } else if (act === "back") {
-      currentFolder = null; armed = null; selected.clear(); render();
+      currentFolder = null; currentGroup = null; armed = null; selected.clear(); render();
     } else if (act === "delfolder") {
       if (armed === "delfolder") {
         const f = folders.find(x => x.id === currentFolder);
-        items.forEach(m => { if (m.folderId === currentFolder) delete m.folderId; });
+        [...items, ...trash].forEach(m => { m.folderIds = (m.folderIds || []).filter(x => x !== currentFolder); });
         folders = folders.filter(x => x.id !== currentFolder);
-        currentFolder = null; armed = null; save(); saveFolders(); render();
-        setStatus(`התיקייה "${f ? f.name : ""}" פורקה. הסרטים חזרו לספרייה.`);
+        currentFolder = null; armed = null; save(); saveTrash(); saveFolders(); render();
+        setStatus(`התיקייה "${f ? f.name : ""}" נמחקה. הסרטים נשארו ב"כל הסרטים".`);
       } else arm("delfolder");
+    } else if (act === "delgroup") {
+      if (armed === "delgroup") {
+        const g = groups.find(x => x.id === currentGroup);
+        items.forEach(m => { if (m.groupId === currentGroup) { delete m.groupId; if (g && g.auto) m.noAutoGroup = true; } });
+        groups = groups.filter(x => x.id !== currentGroup);
+        currentGroup = null; armed = null; save(); saveGroups(); render();
+        setStatus(`התיקייה "${g ? g.name : ""}" פורקה. הסרטים חזרו ל"כל הסרטים".`);
+      } else arm("delgroup");
     } else if (act === "clearsearch") {
       $("searchQ").value = ""; resetAdv(); render();
     } else if (act === "clearauto") {
-      auto = null; render();
+      autoSel = emptyAuto(); render();
     } else if (act === "empty") {
       if (armed === "empty") { trash = []; saveTrash(); armed = null; render(); setStatus("הפח רוקן."); }
       else arm("empty");
@@ -1622,9 +1792,9 @@ $("grid").addEventListener("click", async e => {
     return;
   }
   if (view === "trash") return;
-  const fo = e.target.closest("[data-folder]");
-  if (fo) {
-    if (!selecting) { currentFolder = fo.dataset.folder; armed = null; render(); window.scrollTo({ top: 0 }); }
+  const gr = e.target.closest("[data-group]");
+  if (gr) {
+    if (!selecting) { currentGroup = gr.dataset.group; currentFolder = null; armed = null; render(); window.scrollTo({ top: 0 }); }
     return;
   }
   const c = e.target.closest(".card");
@@ -1635,9 +1805,16 @@ $("grid").addEventListener("click", async e => {
     render();
     return;
   }
+  await showMovieModal(i);
+});
+
+async function showMovieModal(i) {
+  const m = items[i];
   const hasMore = shortSummary(m.overview) !== (m.overview || "").trim();
   const ls = linksOf(m);
-  const watchLinks = ls.map((l, k) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">לצפייה ב${esc(l.source)}${ls.length > 1 ? ` (${k + 1})` : ""}</a>`).join("");
+  const watchLinks = ls.length > 1
+    ? `<div class="linkrows">${ls.map((l, k) => `<div class="linkrow"><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">לצפייה ב${esc(l.source)} (${k + 1})</a><button type="button" class="linkx" data-rmlink="${k}">הסרת קישור</button></div>`).join("")}</div>`
+    : ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">לצפייה ב${esc(l.source)}</a>`).join("");
   const lines = langLines(m);
   $("modalBody").innerHTML = `
     ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}">` : ""}
@@ -1650,8 +1827,9 @@ $("grid").addEventListener("click", async e => {
       ${hasMore ? `<button class="linkbtn" id="moreBtn">הצג תקציר מלא</button>` : ""}
       ${m.translated ? `<p><small>התקציר תורגם אוטומטית.</small></p>` : ""}
       ${lines.length ? `<ul class="langs">${lines.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${ls.length > 1 ? watchLinks : ""}
       <div class="actions">
-        ${watchLinks}
+        ${ls.length > 1 ? "" : watchLinks}
         <button id="wrongBtn">לא הסרט הנכון?</button>
         <button id="delBtn">העברה לפח</button>
       </div>
@@ -1659,73 +1837,19 @@ $("grid").addEventListener("click", async e => {
       <p class="credit">המידע והתמונות מ-TMDB.</p>
     </div>
     <div class="trailer" id="trailerBox"><p class="none">טוען טריילר...</p></div>`;
+  $("modalBody").onclick = ev => {
+    const rb = ev.target.closest("[data-rmlink]");
+    if (!rb) return;
+    if (!rb.dataset.sure) {
+      rb.dataset.sure = "1"; rb.textContent = "בטוח? לחץ שוב";
+      setTimeout(() => { if (rb.isConnected) { delete rb.dataset.sure; rb.textContent = "הסרת קישור"; } }, 3000);
+      return;
+    }
+    const rest = ls.filter((_, j) => j !== +rb.dataset.rmlink);
+    m.links = rest; m.url = rest[0].url; m.source = rest[0].source;
+    save(); render();
+    setStatus("הקישור הוסר. הסרט נשאר בספרייה.");
+    showMovieModal(items.indexOf(m));
+  };
   $("wrongBtn").onclick = async () => {
-    $("dlg").close();
-    setStatus("מחפש אפשרויות אחרות...");
-    try {
-      const q0 = m.query || m.title;
-      const found = await searchTitles(cleanTitle(q0) || q0, extractYear(q0), 14, true);
-      if (!found.length) { setStatus("לא נמצאו אפשרויות אחרות."); return; }
-      showPicker(found, new URL(m.url), i, m.query || m.title);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (err) { setStatus("החיפוש נכשל: " + err.message); }
-  };
-  $("delBtn").onclick = () => {
-    const [rm] = items.splice(i, 1); rm.deletedAt = Date.now(); trash.unshift(rm);
-    save(); saveTrash(); render(); $("dlg").close();
-    setStatus(`"${rm.title}" הועבר לפח. אפשר לשחזר אותו מלשונית "פח".`);
-  };
-  if (hasMore) {
-    let full = false;
-    $("moreBtn").onclick = () => {
-      full = !full;
-      $("sum").textContent = full ? m.overview : shortSummary(m.overview);
-      $("moreBtn").textContent = full ? "הצג תקציר קצר" : "הצג תקציר מלא";
-    };
-  }
-  $("dlg").showModal();
-  const box = $("trailerBox");
-  if (m.trailer === undefined) {
-    try { m.trailer = await findTrailer(m.type, m.id); save(); } catch (err) { m.trailer = null; }
-  }
-  if ($("trailerBox") === box) fillTrailer(m, box);
-});
-$("closeBtn").addEventListener("click", () => $("dlg").close());
-$("dlg").addEventListener("click", e => { if (e.target === $("dlg")) $("dlg").close(); });
-$("dlg").addEventListener("close", () => { $("modalBody").innerHTML = ""; });
-
-// Long press on a movie: start selection mode with that movie already selected
-const cancelLP = () => { clearTimeout(lpTimer); lpTimer = null; };
-$("grid").addEventListener("pointerdown", e => {
-  if (view !== "lib" || selecting) return;
-  const c = e.target.closest("button.card[data-i]");
-  if (!c) return;
-  lpFired = false;
-  lpStart = { x: e.clientX, y: e.clientY };
-  cancelLP();
-  lpTimer = setTimeout(() => {
-    const m = items[+c.dataset.i];
-    if (!m) return;
-    lpFired = true;
-    selecting = true;
-    selected.add(m.uid);
-    try { if (navigator.vibrate) navigator.vibrate(30); } catch (err) {}
-    setStatus("מצב בחירה: לחץ על סרטים נוספים כדי לסמן אותם.");
-    render();
-  }, 500);
-});
-$("grid").addEventListener("pointermove", e => {
-  if (lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 10) cancelLP();
-});
-["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, () => {
-  cancelLP();
-  if (lpFired) { lpFired = false; swallowClick = true; setTimeout(() => { swallowClick = false; }, 400); }
-}, true));
-$("grid").addEventListener("contextmenu", e => { if (e.target.closest("button.card")) e.preventDefault(); });
-
-$("searchQ").addEventListener("input", () => { selecting = false; naming = false; nameDraft = ""; selected.clear(); armed = null; render(); });
-
-render();
-</script>
-</body>
-</html>
+    $("dlg").close
