@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>הספרייה שלי (גרסה 32)</title>
+<title>הספרייה שלי (גרסה 35)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;800&display=swap" rel="stylesheet">
 <script>
@@ -144,6 +144,9 @@
   .mosaic.c1 { grid-template-columns:1fr; }
   .mosaic.c2 { grid-template-columns:1fr 1fr; }
   .mosaic.c3 { grid-template-columns:repeat(3,1fr); }
+  .mosaic.m3 { grid-template-rows:1fr 1fr; }
+  .mosaic.m3 img:first-child { grid-row:1/3; }
+  .fbar select { padding:8px; background:var(--bg); color:var(--text); border:1px solid #4a3d63; border-radius:8px; font:inherit; }
   .card .mosaic img { aspect-ratio:auto; height:100%; border-radius:0; }
   .groupcard .cap { border-color:var(--accent); }
   .linkrows { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
@@ -154,7 +157,7 @@
 </head>
 <body>
 <header>
-  <h1>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 32</small></h1>
+  <h1><button id="backBtn" type="button" aria-label="חזרה" hidden style="background:none;border:1px solid #4a3d63;color:var(--text);border-radius:8px;padding:2px 12px;font-size:1.2rem;margin-inline-end:10px;cursor:pointer">→</button>הספרייה שלי <small style="font-size:.9rem;color:var(--muted);font-weight:400">גרסה 35</small></h1>
   <form id="addForm" novalidate>
     <input id="url" type="text" inputmode="url" placeholder="הדבק כאן קישור אחד או כמה קישורים (דרייב, יוטיוב, אתר...)" aria-label="קישור">
     <input id="name" type="text" placeholder="שם הסרט (רק אם לא זוהה אוטומטית)" aria-label="שם">
@@ -169,7 +172,7 @@
 <div class="searchrow"><input id="searchQ" type="search" placeholder="חיפוש" aria-label="חיפוש"><button id="advBtn" type="button" aria-label="חיפוש מתקדם" aria-expanded="false">☰</button></div>
 <div id="advPanel" hidden></div>
 <main id="grid"></main>
-<div id="fabMenu" hidden><button type="button" data-fab="select">בחירת סרטים</button><button type="button" data-fab="folder">תיקייה חדשה</button></div>
+<div id="fabMenu" hidden><button type="button" data-fab="select">בחירת סרטים</button><button type="button" data-fab="folder">תיקייה חדשה</button><button type="button" data-fab="probe">בדיקת קבצים בדרייב</button></div>
 <button id="fab" type="button" aria-label="תפריט" aria-expanded="false">☰</button>
 <div id="selBar" class="selbar" hidden></div>
 
@@ -193,14 +196,14 @@ try { items = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch (e) { ite
 const TRASH = "movie-links-trash-v1";
 let trash = [];
 try { trash = JSON.parse(localStorage.getItem(TRASH) || "[]"); } catch (e) { trash = []; }
-const saveTrash = () => { try { localStorage.setItem(TRASH, JSON.stringify(trash)); } catch (e) {} };
+const saveTrash = () => { lazySnap(); try { localStorage.setItem(TRASH, JSON.stringify(trash)); } catch (e) {} };
 let view = "lib";
 let armed = null;
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(items)); } catch (e) {} };
+const save = () => { lazySnap(); try { localStorage.setItem(STORE, JSON.stringify(items)); } catch (e) {} };
 const FOLDERS_KEY = "movie-links-folders-v1";
 let folders = [];
 try { folders = JSON.parse(localStorage.getItem(FOLDERS_KEY) || "[]"); } catch (e) { folders = []; }
-const saveFolders = () => { try { localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders)); } catch (e) {} };
+const saveFolders = () => { lazySnap(); try { localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders)); } catch (e) {} };
 const newUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 let uidAdded = false;
 [...items, ...trash].forEach(m => { if (!m.uid) { m.uid = newUid(); uidAdded = true; } });
@@ -216,7 +219,7 @@ try {
 const GROUPS_KEY = "movie-links-groups-v1";
 let groups = [];
 try { groups = JSON.parse(localStorage.getItem(GROUPS_KEY) || "[]"); } catch (e) { groups = []; }
-const saveGroups = () => { try { localStorage.setItem(GROUPS_KEY, JSON.stringify(groups)); } catch (e) {} };
+const saveGroups = () => { lazySnap(); try { localStorage.setItem(GROUPS_KEY, JSON.stringify(groups)); } catch (e) {} };
 // older versions: a movie sat in one folder and left the library; now folders are extra collections and the movie stays in "all movies"
 let migrated = false;
 [...items, ...trash].forEach(m => { if (m.folderId) { m.folderIds = [...new Set([...(m.folderIds || []), m.folderId])]; delete m.folderId; migrated = true; } });
@@ -299,11 +302,11 @@ const NOISE = new RegExp("\\b(" + [
   "webrip","web-dl","webdl","hdtv","hdrip","dvdrip","dvdscr","hdcam","camrip","telesync",
   "x264","x265","h264","h265","hevc","avc","10bit","aac","eac3","ac3","ddp5","dd5","dts","atmos",
   "yify","yts","rarbg","amzn","dsnp","hmax","extended","unrated","remastered","imax","repack","subbed","dubbed",
-  "full movie","official trailer","trailer","official","hd","uhd",
+  "movies\\s*(?:and|&)\\s*(?:tv\\s*)?series","watch online","free","full movie","official trailer","trailer","official","hd","uhd",
   "heb(?:rew)?\\s*(?:subs?|subtitles?|dub|dubbed)","eng(?:lish)?\\s*(?:subs?|subtitles?)","hebsub","hebdub","engsub"
 ].join("|") + ")\\b", "gi");
 const HEB_NOISE = new RegExp("(?<![\\p{L}\\p{N}])(" + [
-  "סרט מלא","מדובב לעברית","מדובב","עם תרגום","תרגום מובנה","תרגום","מתורגם","כתוביות","כתובית","לצפייה ישירה","לצפות","אונליין","דיבוב"
+  "סרטים וסדרות","סדרות וסרטים","בחינם","להורדה","סרט מלא","מדובב לעברית","מדובב","עם תרגום","תרגום מובנה","תרגום","מתורגם","כתוביות","כתובית","לצפייה ישירה","לצפות","אונליין","דיבוב"
 ].join("|") + ")(?![\\p{L}\\p{N}])", "gu");
 const SERIES = /\bS\d{1,2}\s*E\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:season|episode)\s*\d+\b|(?<![\p{L}\p{N}])(?:עונה|פרק)\s*\d+/giu;
 
@@ -483,7 +486,8 @@ async function getRawTitle(u) {
       const m = await driveMeta(driveId);
       if (m && m.name) {
         const ms = m.videoMediaMetadata && +m.videoMediaMetadata.durationMillis;
-        evidenceCache.set(u.href, { text: m.description || "", durationMin: ms ? ms / 60000 : null });
+        let subs = []; try { subs = await driveSideSubs(driveId, m.name); } catch (e) {}
+        evidenceCache.set(u.href, { text: m.description || "", durationMin: ms ? ms / 60000 : null, subs });
         return m.name;
       }
       if (m && m.error) apiDetail = (m.error === 404 || m.error === 403)
@@ -545,14 +549,16 @@ function pickBest(found, year) {
 let statusTimer = null;
 // Messages disappear after 3 seconds (longer ones stay a bit more so they can be read); progress messages ending with "..." wait for the result
 let undoSnap = null;
-const snap = () => JSON.stringify([items, trash, folders, groups]);
-["click", "change"].forEach(ev => document.addEventListener(ev, e => { if (!e.target.closest("#status")) undoSnap = snap(); }, true));
+const readStore = () => { try { return JSON.stringify([localStorage.getItem(STORE), localStorage.getItem(TRASH), localStorage.getItem(FOLDERS_KEY), localStorage.getItem(GROUPS_KEY)]); } catch (e) { return null; } };
+function lazySnap() { if (!undoSnap) undoSnap = readStore(); }
+document.addEventListener("click", e => { if (!e.target.closest("#status")) undoSnap = null; }, true);
+document.addEventListener("change", () => { undoSnap = null; }, true);
 function doUndo() {
   if (!undoSnap) return;
   const [a, b, c, d] = JSON.parse(undoSnap);
-  items = a; trash = b; folders = c; groups = d; undoSnap = null;
-  save(); saveTrash(); saveFolders(); saveGroups();
-  selecting = false; naming = false; selected.clear(); render();
+  try { [[STORE, a], [TRASH, b], [FOLDERS_KEY, c], [GROUPS_KEY, d]].forEach(([k, v]) => v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)); } catch (e) {}
+  items = JSON.parse(a || "[]"); trash = JSON.parse(b || "[]"); folders = JSON.parse(c || "[]"); groups = JSON.parse(d || "[]");
+  undoSnap = null; selecting = false; naming = false; selected.clear(); render();
   setStatus("הפעולה בוטלה.");
 }
 const setStatus = t => {
@@ -560,9 +566,9 @@ const setStatus = t => {
   st.textContent = t;
   clearTimeout(statusTimer);
   const fin = t && !/\.\.\.$/.test(t);
-  const can = fin && undoSnap && undoSnap !== snap();
+  const can = fin && undoSnap && undoSnap !== readStore();
   if (can) { const b = document.createElement("button"); b.type = "button"; b.className = "linkbtn"; b.style.marginInlineStart = "12px"; b.textContent = "ביטול"; b.onclick = doUndo; st.append(b); }
-  if (fin) statusTimer = setTimeout(() => { st.textContent = ""; }, Math.max(can ? 7000 : 3000, t.length * 45));
+  if (fin) statusTimer = setTimeout(() => { st.textContent = ""; }, Math.max(can ? 8000 : 3000, t.length * 45));
 };
 
 async function onAdd(e) {
@@ -700,7 +706,7 @@ async function identify(u, manual, silent) {
       const ry = (r.release_date || r.first_air_date || "").slice(0, 4);
       const bonus = year ? (ry === year ? 0.3 : (ry ? -0.25 : 0)) : 0;
       const sim = (year && r.__viaYear && ry === year) ? Math.max(resultSim(c.q, r), 0.85) : resultSim(c.q, r);
-      const sc = sim * c.w + bonus;
+      const sc = sim * c.w + bonus + (SERIES_TEST.test(raw) ? (r.media_type === "tv" ? 0.15 : -0.1) : 0);
       const key = r.media_type + "-" + r.id;
       const cur = pool.get(key);
       if (!cur || sc > cur.sc) pool.set(key, { r, query: c.q, sc });
@@ -841,6 +847,11 @@ async function importDriveFolder(id) {
   }
   saveGroups();
   const tgt = f => gmap[f.parent] || folder.id;
+  const serial = {};
+  for (const s of info.subs) {
+    if (!info.files.some(x => x.parent === s.id)) continue;
+    try { const r0 = await identify(new URL(`https://drive.google.com/drive/folders/${s.id}`), s.name, true); if (!r0.fail && r0.r.media_type === "tv" && !r0.low) serial[s.id] = r0; } catch (e) {}
+  }
   forceGroup = folder.id;
   try {
     for (let k = 0; k < info.files.length; k++) {
@@ -854,9 +865,9 @@ async function importDriveFolder(id) {
       evidenceCache.set(fu.href, { text: f.description || "", durationMin: ms ? ms / 60000 : null, subs: f.subLangs || [] });
       const miss = res => out.failed.push({ u: fu, res, hint: f.name, groupId: tgt(f) });
       try {
-        const res = await identify(fu, f.name, true);
+        const res = serial[f.parent] || await identify(fu, f.name, true);
         if (res.fail) { miss(res); continue; }
-        const item = await addItem(res.r, fu, null, res.query, true, res.note, res.raw || f.name);
+        const item = await addItem(res.r, fu, null, res.query, true, res.note, f.name + " " + pathNames(tgt(f)));
         if (item) { out.added.push(item); if (res.low) out.low = true; } else miss({ fail: "add" });
       } catch (err) { miss({ fail: "error", msg: err.message }); }
     }
@@ -876,9 +887,15 @@ async function importDriveFolder(id) {
     }
   } finally { forceGroup = null; }
   const made = new Set(Object.values(gmap));
+  for (const gid of [...made]) {
+    const g = groups.find(x => x.id === gid);
+    if (!g || gid === folder.id) continue;
+    const its = groupItems(gid);
+    if (its.length === 1) { its.forEach(m => { m.groupId = g.parentId; }); groups = groups.filter(x => x.id !== gid); }
+  }
   groups = groups.filter(g => g.id === folder.id || !made.has(g.id) || hasItems(g.id));
   saveGroups();
-  { const inF = items.filter(m => m.groupId === folder.id); if (isNew && inF.length === 1 && !out.failed.length && !info.subs.length) { delete inF[0].groupId; groups = groups.filter(g => g.id !== folder.id); saveGroups(); save(); out.single = true; } }
+  { const inF = groupItems(folder.id); if (isNew && inF.length === 1 && !out.failed.length) { inF.forEach(m => { delete m.groupId; }); groups = groups.filter(g => !made.has(g.id)); saveGroups(); save(); out.single = true; } }
   if (isNew && !out.added.length && !out.failed.length && !items.some(m => m.groupId === folder.id)) { groups = groups.filter(g => g.id !== folder.id); saveGroups(); }
   return out;
 }
@@ -919,11 +936,147 @@ function showFailed() {
   };
 }
 
+// Reads only small pieces of a Drive video (headers) and looks at the audio and subtitle tracks inside the file
+async function driveRange(id, a, b) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(getGKey())}`, { headers: { Range: `bytes=${a}-${b}` } });
+  if (!r.ok) throw new Error("דרייב לא נתן לקרוא חלק מהקובץ (שגיאה " + r.status + ")");
+  if (r.status !== 206 && a > 0) { try { r.body.cancel(); } catch (e) {} throw new Error("דרייב לא תומך בקריאת חלק מהקובץ"); }
+  const rd = r.body.getReader(), need = b - a + 1, parts = [];
+  let n = 0;
+  while (n < need) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; }
+  rd.cancel().catch(() => {});
+  const out = new Uint8Array(Math.min(n, need));
+  let o = 0;
+  for (const p of parts) { const take = Math.min(p.length, out.length - o); out.set(p.subarray(0, take), o); o += take; }
+  return out;
+}
+function ebmlTracks(u8) {
+  const tracks = [];
+  const rid = p => { let l = 1; while (l < 4 && !(u8[p] & (0x80 >> (l - 1)))) l++; let v = 0; for (let i = 0; i < l; i++) v = v * 256 + (u8[p + i] || 0); return [v, l]; };
+  const rsz = p => { let l = 1; while (l <= 8 && !(u8[p] & (0x80 >> (l - 1)))) l++; if (l > 8) return [0, 1]; let v = u8[p] & (0xFF >> l), unk = v === (0xFF >> l); for (let i = 1; i < l; i++) { v = v * 256 + (u8[p + i] || 0); if (u8[p + i] !== 255) unk = false; } return [unk ? -1 : v, l]; };
+  const num = (s, e) => { let v = 0; for (let i = s; i < e; i++) v = v * 256 + u8[i]; return v; };
+  const str = (s, e) => new TextDecoder().decode(u8.subarray(s, e)).replace(/\0+$/, "");
+  const walk = (s, e, cur) => {
+    let p = s;
+    while (p < e - 2) {
+      const [id, il] = rid(p), [sz, sl] = rsz(p + il), ds = p + il + sl, de = sz < 0 ? e : Math.min(e, ds + sz);
+      if (de <= p) { p++; continue; }
+      if (id === 0x18538067 || id === 0x1654AE6B) walk(ds, de, cur);
+      else if (id === 0xAE) { const t = {}; walk(ds, de, t); tracks.push(t); }
+      else if (cur) {
+        if (id === 0x83) cur.type = num(ds, de);
+        else if (id === 0x22B59C) cur.lang = str(ds, de);
+        else if (id === 0x22B59D) cur.bcp = str(ds, de);
+        else if (id === 0x536E) cur.name = str(ds, de);
+      }
+      p = de;
+    }
+  };
+  walk(0, u8.length, null);
+  return tracks;
+}
+function mp4Tracks(u8) {
+  const out = [], dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const walk = (s, e, cur) => {
+    let p = s;
+    while (p + 8 <= e) {
+      let sz = dv.getUint32(p), hs = 8;
+      const type = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]);
+      if (sz === 1) { sz = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12); hs = 16; } else if (sz === 0) sz = e - p;
+      if (sz < hs) break;
+      const ds = p + hs, de = Math.min(e, p + sz);
+      if (type === "moov" || type === "mdia") walk(ds, de, cur);
+      else if (type === "trak") { const t = {}; walk(ds, de, t); out.push(t); }
+      else if (cur && type === "mdhd") { const o = ds + (u8[ds] === 1 ? 32 : 20), c = dv.getUint16(o); cur.lang = String.fromCharCode(((c >> 10) & 31) + 96, ((c >> 5) & 31) + 96, (c & 31) + 96); }
+      else if (cur && type === "hdlr") cur.h = String.fromCharCode(u8[ds + 8], u8[ds + 9], u8[ds + 10], u8[ds + 11]);
+      p += sz;
+    }
+  };
+  walk(0, u8.length, null);
+  return out;
+}
+async function probeLink(u) {
+  const id = driveIdOf(u);
+  if (!id || driveFolderId(u)) return null;
+  const meta = await driveMeta(id);
+  if (!meta || meta.error) throw new Error("דרייב לא נתן לקרוא את הקובץ (שגיאה " + ((meta && meta.error) || "?") + "). צריך שיהיה משותף לכל מי שיש לו הקישור.");
+  const head = await driveRange(id, 0, 2097151);
+  let tracks = [];
+  if (head[0] === 0x1A && head[1] === 0x45 && head[2] === 0xDF && head[3] === 0xA3) tracks = ebmlTracks(head).map(t => ({ kind: t.type === 2 ? "a" : t.type === 17 ? "s" : "", lang: t.bcp || t.lang || "", name: t.name || "" }));
+  else if (String.fromCharCode(head[4], head[5], head[6], head[7]) === "ftyp") {
+    const size = +meta.size || 0;
+    let off = 0, moov = null;
+    for (let k = 0; k < 20 && off < size; k++) {
+      const h = off + 16 <= head.length ? head.subarray(off, off + 16) : await driveRange(id, off, off + 15);
+      if (h.length < 16) break;
+      const dv = new DataView(h.buffer, h.byteOffset, 16), type = String.fromCharCode(h[4], h[5], h[6], h[7]);
+      let sz = dv.getUint32(0);
+      if (sz === 1) sz = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
+      if (!sz) break;
+      if (type === "moov") { if (sz > 16e6) throw new Error("מבנה הקובץ גדול מדי לקריאה"); moov = await driveRange(id, off, off + sz - 1); break; }
+      off += sz;
+    }
+    if (moov) tracks = mp4Tracks(moov).map(t => ({ kind: t.h === "soun" ? "a" : /^(sbtl|subt|text|clcp)$/.test(t.h || "") ? "s" : "", lang: t.lang || "", name: "" }));
+  } else return null;
+  const nl = c => { c = (c || "").toLowerCase().split("-")[0]; return ({ heb: "he", iw: "he" })[c] || c; };
+  const isHe = t => nl(t.lang) === "he" || /עברית|hebrew/i.test(t.name);
+  const au = tracks.filter(t => t.kind === "a"), sb = tracks.filter(t => t.kind === "s");
+  const audioKnown = au.some(t => t.lang && nl(t.lang) !== "und");
+  if (!audioKnown && !sb.length) return null;
+  return { heAudio: au.some(isHe), audioKnown, heSub: sb.some(isHe), subLangs: sb.map(t => nl(t.lang)).filter(x => x && x !== "und" && x !== "he") };
+}
+let probeNote = "";
+async function probeItem(m) {
+  if (!m.links) m.links = linksOf(m);
+  let n = 0;
+  for (const l of m.links) {
+    if (l.source !== "דרייב") continue;
+    try {
+      const info = await probeLink(new URL(l.url));
+      if (!info) { probeNote = probeNote || "בקובץ אין מידע על שפות (או שסוג הקובץ לא נתמך)."; continue; }
+      const L0 = l.lang && !l.lang.unknown ? l.lang : (m.links.length === 1 && m.lang && !m.lang.unknown ? m.lang : { dub: "", subs: [], hard: false, side: false, audio: "", orig: (m.lang && m.lang.orig) || "" });
+      if (L0.manual) continue;
+      const L = { ...L0, probed: true, unknown: false };
+      if (info.audioKnown) L.dub = info.heAudio && L.orig !== "he" ? "עברית" : "";
+      const emb = [...(info.heSub ? ["עברית"] : []), ...new Set(info.subLangs.map(c => LANG_CODES[c]).filter(Boolean))];
+      L.subs = [...new Set([...((L0.side || L0.hard) ? (L0.subs || []) : []), ...emb])];
+      l.lang = L; if (m.links.length === 1) m.lang = L;
+      n++;
+    } catch (e) { probeNote = (e && e.message) || "שגיאה"; if (/fetch/i.test(probeNote)) probeNote = "הדפדפן או גוגל חוסמים קריאת חלקים מהקובץ."; }
+  }
+  if (n) save();
+  return n;
+}
+async function probeAll() {
+  const list = items.filter(m => linksOf(m).some(l => l.source === "דרייב" && !(l.lang && (l.lang.probed || l.lang.manual))));
+  if (!list.length) { setStatus("אין קישורי דרייב שצריך לבדוק."); return; }
+  probeNote = "";
+  let ok = 0, fails = 0;
+  for (let k = 0; k < list.length; k++) {
+    setStatus(`בודק קבצים בדרייב: ${k + 1} מתוך ${list.length}...`);
+    const n = await probeItem(list[k]);
+    if (n) { ok++; fails = 0; } else if (++fails >= 5 && !ok) break;
+    if (k % 5 === 4) render();
+    await new Promise(r => setTimeout(r, 300));
+  }
+  render();
+  setStatus(ok ? `נבדקו ${ok} סרטים מתוך ${list.length}.` : "הבדיקה לא הצליחה: " + (probeNote || "אין מידע."));
+}
+async function driveSideSubs(id, name) {
+  const meta = await driveApi(`files/${encodeURIComponent(id)}`, { fields: "parents" });
+  const p = (meta.parents || [])[0];
+  if (!p) return [];
+  const d = await driveApi("files", { q: `'${p}' in parents and trashed = false`, fields: "files(name)", pageSize: "200" });
+  const strip = n => (n || "").replace(/\.[a-z0-9]{2,4}$/i, "");
+  const vb = normQ(strip(name)), langs = new Set();
+  for (const f of d.files) if (/\.(srt|vtt|ass|sub)$/i.test(f.name || "") && vb && normQ(strip(f.name)).startsWith(vb)) sideLangs(f.name).forEach(l => langs.add(l));
+  return [...langs];
+}
 const driveMetaCache = new Map();
 async function driveMeta(id) {
   if (driveMetaCache.has(id)) return driveMetaCache.get(id);
   let m;
-  try { m = await driveApi(`files/${encodeURIComponent(id)}`, { fields: "name,mimeType,description,videoMediaMetadata(durationMillis)" }); }
+  try { m = await driveApi(`files/${encodeURIComponent(id)}`, { fields: "name,mimeType,size,description,videoMediaMetadata(durationMillis)" }); }
   catch (e) { m = { error: e.status || 1 }; }
   driveMetaCache.set(id, m);
   return m;
@@ -1090,6 +1243,7 @@ function analyzeLang(text) {
     const target = (dm[1] || "עברית").replace(/[,.!?]+$/, "");
     r.dub = LANGS.some(([n]) => n === target) ? target : "עברית";
   } else if (/hebrew\s*dub|dubbed\s*(?:in\s*)?hebrew|heb\s*dub/.test(t)) r.dub = "עברית";
+  else if (/(?:^|\s)(?:בעברית|עברית)(?:\s|$)/.test(t) && !/כתוביות|כתובית|תרגום|מתורגם|sub/.test(t)) r.dub = "עברית";
   for (const [name, pat] of LANGS) {
     const re1 = new RegExp(`${SUBW}\\s*(?:ב|ל|in\\s+)?(?:${pat})(?![a-z\\u0590-\\u05FF])`);
     const re2 = new RegExp(`(?:^|[^a-z\\u0590-\\u05FF])(?:${pat})\\s*${SUBW}`);
@@ -1097,6 +1251,7 @@ function analyzeLang(text) {
   }
   if (!r.subs.size && /תרגום מובנה|כתוביות מובנות|עם תרגום|תרגום לעברית|כתוביות|כתובית|מתורגם/.test(t)) r.subs.add("עברית");
   if (/מובנ[הת]|hard\s*sub|hardsub/.test(t)) { r.hard = true; if (!r.subs.size) r.subs.add("עברית"); }
+  if (!r.subs.size && !r.dub && /(?:^|\s)(?:heb|hebrew|תרג|hc)(?:\s|$)/.test(t)) r.subs.add("עברית");
   return r;
 }
 
@@ -1111,6 +1266,7 @@ function buildLang(raw, ev, d) {
     audio: (ev && ev.audioLang) || "", orig: (d && d.original_language) || ""
   };
   if (lang.audio.startsWith("he") && lang.orig && lang.orig !== "he" && !lang.dub) lang.dub = "עברית";
+  if (lang.orig === "he") lang.dub = "";
   return lang;
 }
 
@@ -1118,7 +1274,7 @@ function mergeLang(a, b) {
   if (!a) return b;
   if (!b) return a;
   return { dub: a.dub || b.dub, subs: [...new Set([...(a.subs || []), ...(b.subs || [])])], hard: a.hard || b.hard, side: a.side || b.side,
-    caption: a.caption || b.caption, audio: a.audio || b.audio, orig: a.orig || b.orig, unknown: a.unknown && b.unknown };
+    caption: a.caption || b.caption, audio: a.audio || b.audio, orig: a.orig || b.orig, unknown: a.unknown && b.unknown, manual: a.manual || b.manual };
 }
 
 function langLines(m) {
@@ -1134,7 +1290,7 @@ function langLines(m) {
     if (others.length) out.push("כתוביות ב" + others.join(" וב") + (L.side && !he ? " (בקובץ נפרד)" : ""));
   } else if (L.caption === true) out.push("יש כתוביות ביוטיוב (השפה לא ידועה, אפשר להפעיל בנגן)");
   if (L.unknown && !out.length) return [];
-  if (!out.length) out.push("לא זוהו כתוביות או דיבוב" + (linksOf(m).some(l => l.source === "דרייב") ? ". בדרייב אפשר להוסיף כתוביות לקובץ." : "."));
+  if (!out.length) out.push((L.manual ? "ללא כתוביות או דיבוב בעברית" : "לא זוהו כתוביות או דיבוב") + (!L.manual && linksOf(m).some(l => l.source === "דרייב") ? ". בדרייב אפשר להוסיף כתוביות לקובץ." : "."));
   return out;
 }
 const langChip = m => { const L = m.lang || {}; if (L.dub === "עברית" && (L.subs || []).includes("עברית")) return "מדובב ומתורגם לעברית"; const l = langLines(m); return l.length && !/^לא זוהו/.test(l[0]) ? l[0] : (m.lang && !m.lang.unknown && l.length ? "לא זוהו כתוביות או דיבוב" : ""); };
@@ -1271,25 +1427,29 @@ function cleanCollectionName(n) {
 }
 function syncCollections() {
   const by = {};
-  const seqBase = m => { const t = (m.title || "").trim(); return /[:–]|\s-\s/.test(t) ? "" : t.replace(/\s+(\d+|[ivx]{1,4}|חלק\s*\S+|part\s*\S+)\s*$/i, "").trim(); };
+  const SUFRE = /\s+(\d+|[ivx]{1,4}|חלק\s*\S+|part\s*\S+)\s*$/i;
+  const seqInfo = m => { for (const s of [m.query, m.title]) { const t = (s || "").trim(); if (!t || /[:–]|\s-\s/.test(t)) continue; const b = t.replace(SUFRE, "").trim(); if (normQ(b).length >= 3) return { base: normQ(b), raw: b, suf: b !== t }; } return null; };
+  const seqBase = m => (seqInfo(m) || {}).raw || "";
+  const collOk = m => { const ws = normQ(cleanCollectionName(m.collection.name)).split(" ").filter(w => w.length >= 3); return !ws.length || ws.some(w => normQ(m.title + " " + (m.query || "")).includes(w)); };
   items.forEach(m => {
     if (m.noAutoGroup) return;
-    const bk = normQ(seqBase(m));
-    const cid = m.collection && m.collection.id ? m.collection.id : (bk.length >= 3 ? "t" + m.type + bk.replace(/\s/g, "_") : null);
+    const si = seqInfo(m), bk = si ? si.base : "";
+    const cid = m.collection && m.collection.id && collOk(m) ? m.collection.id : (bk.length >= 3 ? "t" + m.type + bk.replace(/\s/g, "_") : null);
     if (cid) (by[cid] = by[cid] || []).push(m);
   });
   for (const k of Object.keys(by)) {
     const l = by[k];
-    if (k[0] === "t" && !(l.some(x => (x.title || "").trim() !== seqBase(x)) && new Set(l.map(x => normQ(x.title))).size >= 2)) delete by[k];
+    if (k[0] === "t" && !(l.some(x => seqInfo(x).suf) && new Set(l.map(x => x.id)).size >= 2)) delete by[k];
   }
   let changed = false;
-  for (const g of groups.filter(g => g.auto && g.id.startsWith("colt"))) {
+  for (const g of groups.filter(g => g.auto)) {
     if (!by[g.id.slice(3)]) { items.forEach(m => { if (m.groupId === g.id) delete m.groupId; }); changed = true; }
   }
   for (const [cid, list] of Object.entries(by)) {
     const gid = "col" + cid;
     let g = groups.find(x => x.id === gid);
     const eligible = list.filter(m => !m.groupId || m.groupId === gid);
+    if (g && g.auto) items.forEach(m => { if (m.groupId === gid && !list.includes(m)) { delete m.groupId; changed = true; } });
     if (eligible.length < 2 && !g) continue;
     if (!g) { g = { id: gid, name: list[0].collection && list[0].collection.id ? cleanCollectionName(list[0].collection.name) : seqBase(list[0]), auto: true }; groups.push(g); changed = true; }
     eligible.forEach(m => { if (m.groupId !== gid) { m.groupId = gid; changed = true; } });
@@ -1337,6 +1497,7 @@ async function addItem(r, u, idx, query, quiet, note, raw) {
       noAutoGroup: old ? old.noAutoGroup : undefined,
       collection: he.belongs_to_collection ? { id: he.belongs_to_collection.id, name: he.belongs_to_collection.name } : null,
       id: r.id, type, query: query || "", note: note || "", tagline: he.tagline || "", trailer,
+      pop: he.popularity || 0,
       title: he.title || he.name,
       year: (he.release_date || he.first_air_date || "").slice(0, 4),
       poster: he.poster_path || "",
@@ -1420,9 +1581,10 @@ function cardHTML(m) {
       ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}" loading="lazy">` : `<div class="noimg">אין תמונה</div>`}
       <div class="cap">
         <h3>${esc(m.title)}</h3>
+        <p>${esc(shortSummary(m.overview))}</p>
         <span class="sub">${m.type === "tv" ? "סדרה" : "סרט"} ${m.year} | ${ls.length > 1 ? ls.length + " קישורים" : esc(m.source)}</span>
         ${chips ? `<div class="tags">${chips}</div>` : ""}
-        ${m.tagline ? `<p>${esc(m.tagline)}</p>` : ""}
+        
       </div>
     </button>`;
 }
@@ -1433,10 +1595,10 @@ function groupCardHTML(g, ms) {
   const known = ms.filter(m => m.lang && !m.lang.unknown);
   const nd = known.filter(m => m.lang.dub === "עברית").length, ns = known.filter(m => (m.lang.subs || []).includes("עברית")).length;
   const nn = known.filter(m => !m.lang.dub && !(m.lang.subs || []).length && m.lang.orig !== "he" && !m.lang.caption).length;
-  const allp = ms.filter(m => m.poster), cnt = allp.length >= 4 ? 4 : allp.length >= 2 ? 2 : allp.length;
+  const allp = ms.filter(m => m.poster).sort((a, b) => (b.pop || 0) - (a.pop || 0)), cnt = Math.min(4, allp.length);
   const pics = allp.slice(0, cnt), cols = cnt <= 1 ? 1 : 2;
   const mosaic = pics.length
-    ? `<div class="mosaic c${cols}">${pics.map(m => `<img src="${IMG}${m.poster}" alt="" loading="lazy">`).join("")}</div>`
+    ? `<div class="mosaic c${cols}${cnt === 3 ? " m3" : ""}">${pics.map(m => `<img src="${IMG}${m.poster}" alt="" loading="lazy">`).join("")}</div>`
     : `<div class="noimg">תיקייה</div>`;
   return `<button class="card groupcard${on ? " picked" : ""}" data-group="${g.id}">${selecting ? `<span class="chk" aria-hidden="true">${on ? "✓" : ""}</span>` : ""}${mosaic}<div class="cap"><h3>${esc(g.name)}</h3><span class="sub">${ms.length} פריטים<br>מדובבים: ${nd} | מתורגמים: ${ns} | ללא תרגום או דיבוב: ${nn}</span></div></button>`;
 }
@@ -1452,10 +1614,10 @@ function renderLib() {
   let html = "";
   if (currentFolder) {
     const f = folders.find(x => x.id === currentFolder);
-    html += `<div class="fbar"><strong>${esc(f ? f.name : "")}</strong><button class="danger" data-act="delfolder">${armed === "delfolder" ? "בטוח? לחץ שוב" : "מחיקת התיקייה"}</button></div>`;
+    html += `<div class="fbar"><strong>${esc(f ? f.name : "")}</strong><button data-act="dupfolder">שכפול התיקייה</button>${mergeSel("f")}<button class="danger" data-act="delfolder">${armed === "delfolder" ? "בטוח? לחץ שוב" : "מחיקת התיקייה"}</button></div>`;
   } else if (currentGroup) {
     const g = groups.find(x => x.id === currentGroup);
-    html += `<div class="fbar"><strong>${esc(g ? g.name : "")}</strong><button data-act="back">${g && g.parentId ? "חזרה לתיקייה" : "חזרה לכל הסרטים"}</button><button class="danger" data-act="delgroup">${armed === "delgroup" ? "בטוח? לחץ שוב" : "פירוק התיקייה"}</button></div>`;
+    html += `<div class="fbar"><strong>${esc(g ? g.name : "")}</strong><button data-act="back">${g && g.parentId ? "חזרה לתיקייה" : "חזרה לכל הסרטים"}</button>${mergeSel("g")}<button class="danger" data-act="delgroup">${armed === "delgroup" ? "בטוח? לחץ שוב" : "פירוק התיקייה"}</button></div>`;
   } else if (autoActive()) {
     html += `<div class="fbar"><strong>${esc(autoLabel())}</strong><button data-act="clearauto">הצג הכול</button></div>`;
   } else {
@@ -1489,6 +1651,7 @@ function renderSelBar() {
     <button type="button" data-sel="all">בחר הכול</button>
     <button type="button" data-sel="newfolder" ${n ? "" : "disabled"}>תיקייה חדשה</button>
     ${opts ? `<select id="moveSel" aria-label="העתקה לתיקייה" ${n ? "" : "disabled"}><option value="">העתקה לתיקייה...</option>${opts.replace(/<option value="__out">[^<]*<\/option>/, "")}</select><select id="moveSel2" aria-label="העברה לתיקייה" ${n ? "" : "disabled"}><option value="">העברה לתיקייה...</option>${opts}</select>` : ""}
+    <select id="langSel" aria-label="סימון שפה" ${n ? "" : "disabled"}><option value="">סימון שפה...</option><option value="dub">מדובבים לעברית</option><option value="sub">מתורגמים לעברית</option><option value="both">מדובבים ומתורגמים</option><option value="none">ללא</option></select>
     <button class="danger" type="button" data-sel="trash" ${n ? "" : "disabled"}>העברה לפח</button>
     <button type="button" data-sel="exit">סיום</button>`;
 }
@@ -1602,486 +1765,3 @@ function matchScore(q, text) {
   if (long.length) qts = long; // tiny words like "of" or "fo" do not decide the match
   const scores = qts.map(x => tokenScore(x, words));
   if (!scores.length || Math.min(...scores) < 0.7) return 0;
-  return scores.reduce((a, b) => a + b, 0) / scores.length;
-}
-
-const itemScore = (q, m) => Math.max(matchScore(q, m.title), matchScore(q, m.query));
-
-const advActive = () => Object.values(adv).some(v => Array.isArray(v) ? v.length : v);
-const searchActive = () => !!searchRaw() || advActive();
-function resetAdv() { adv = { type: "", genre: [], from: "", to: "", source: "", where: "", lang: "" }; if (advOpen) renderAdv(); }
-
-function passAdv(m, kind) {
-  if (adv.type && m.type !== adv.type) return false;
-  if (adv.genre.length && !adv.genre.every(g => (m.genres || []).includes(g))) return false;
-  const y = +m.year || 0;
-  if (adv.from && y < +adv.from) return false;
-  if (adv.to && y > +adv.to) return false;
-  if (adv.source && !linksOf(m).some(l => l.source === adv.source)) return false;
-  if (adv.where === "lib" && kind !== "item") return false;
-  if (adv.where === "trash" && kind !== "trash") return false;
-  if (adv.where.startsWith("f:") && !(kind === "item" && inFolder(m, adv.where.slice(2)))) return false;
-  if (adv.where.startsWith("g:") && !(kind === "item" && m.groupId === adv.where.slice(2))) return false;
-  const L = m.lang || {}, subs = L.subs || [];
-  if (adv.lang === "orighe" && L.orig !== "he") return false;
-  if (adv.lang === "dubhe" && L.dub !== "עברית") return false;
-  if (adv.lang === "subhe" && !subs.includes("עברית")) return false;
-  if (adv.lang === "subother" && !subs.some(x => x !== "עברית")) return false;
-  if (adv.lang === "none" && (!m.lang || m.lang.unknown || L.dub || subs.length || L.orig === "he" || L.caption)) return false;
-  return true;
-}
-
-function renderSearch() {
-  const raw = searchRaw(), q = normQ(raw), filt = advActive();
-  const placeOf = m => {
-    const g = groups.find(x => x.id === m.groupId);
-    const fs = (m.folderIds || []).map(id => folders.find(f => f.id === id)).filter(Boolean).map(f => f.name);
-    return (g ? `בכל הסרטים, בתיקייה "${g.name}"` : "בכל הסרטים") + (fs.length ? ` | גם ב: ${fs.join(", ")}` : "");
-  };
-  const hits = [];
-  items.forEach(m => {
-    if (!passAdv(m, "item")) return;
-    const sc = q ? itemScore(q, m) : 1;
-    if (sc) hits.push({ kind: "item", ref: m.uid, m, sc, where: placeOf(m) });
-  });
-  trash.forEach(m => {
-    if (!passAdv(m, "trash")) return;
-    const sc = q ? itemScore(q, m) : 1;
-    if (sc) hits.push({ kind: "trash", ref: m.uid, m, sc, where: "בפח" });
-  });
-  if (q && !filt) {
-    folders.forEach(f => { const sc = matchScore(q, f.name); if (sc) hits.push({ kind: "folder", ref: f.id, f, sc, where: "תיקייה" }); });
-    groups.forEach(g => { const sc = matchScore(q, g.name); if (sc) hits.push({ kind: "group", ref: g.id, f: g, sc, where: "תיקייה בכל הסרטים" }); });
-  }
-  hits.sort((a, b) => b.sc - a.sc);
-  const label = raw ? `עבור "${esc(raw)}"${filt ? " ועם המסננים" : ""}` : "לפי המסננים";
-  let html = `<div class="fbar"><strong>${hits.length ? hits.length + " תוצאות" : "אין תוצאות"} ${label}</strong><button data-act="clearsearch">ניקוי חיפוש</button></div>`;
-  if (!hits.length) html += `<p class="empty">לא נמצא כלום. נסה לכתוב רק חלק מהשם, או לשנות את המסננים.</p>`;
-  html += hits.map(h => {
-    if (h.kind === "folder" || h.kind === "group") {
-      return `<button class="card hit" data-go="${h.kind}" data-ref="${h.ref}"><div class="noimg">תיקייה</div><div class="cap"><h3>${esc(h.f.name)}</h3><span class="badge">${h.where}</span></div></button>`;
-    }
-    const m = h.m;
-    return `<button class="card hit" data-go="${h.kind}" data-ref="${h.ref}">
-      ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}" loading="lazy">` : `<div class="noimg">אין תמונה</div>`}
-      <div class="cap"><h3>${esc(m.title)}</h3><span class="sub">${m.type === "tv" ? "סדרה" : "סרט"} ${m.year}</span><br><span class="badge${h.kind === "trash" ? " trashed" : ""}">${esc(h.where)}</span></div>
-    </button>`;
-  }).join("");
-  $("grid").innerHTML = html;
-}
-
-function highlightCard(uid) {
-  requestAnimationFrame(() => {
-    const el = document.querySelector(`[data-uid="${uid}"]`);
-    if (!el) return;
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
-    el.classList.add("flash");
-    setTimeout(() => el.classList.remove("flash"), 2800);
-  });
-}
-
-function goTo(kind, ref) {
-  $("searchQ").value = "";
-  resetAdv();
-  armed = null; autoSel = emptyAuto(); currentGroup = null;
-  if (kind === "folder") { view = "lib"; currentFolder = ref; render(); window.scrollTo({ top: 0 }); return; }
-  if (kind === "group") { view = "lib"; currentFolder = null; currentGroup = ref; render(); window.scrollTo({ top: 0 }); return; }
-  if (kind === "trash") { view = "trash"; currentFolder = null; render(); highlightCard(ref); return; }
-  const m = items.find(x => x.uid === ref);
-  view = "lib"; currentFolder = null; currentGroup = m && m.groupId ? m.groupId : null;
-  render(); highlightCard(ref);
-}
-
-function countBy(fn) {
-  const c = {};
-  items.forEach(m => fn(m).forEach(v => { c[v] = (c[v] || 0) + 1; }));
-  return Object.entries(c).sort((a, b) => b[1] - a[1]);
-}
-const genresPresent = () => countBy(m => m.genres || []);
-const sourcesPresent = () => countBy(m => [...new Set(linksOf(m).map(l => l.source))]);
-
-// Tabs next to "all movies" and "trash": one per folder, plus automatic folders by style, source and language
-function renderTabs() {
-  const t = (on, attrs, label) => `<button class="tab${on ? " on" : ""}" type="button" ${attrs}>${label}</button>`;
-  const inLib = view === "lib" && !currentFolder && !autoActive();
-  let h = t(inLib, 'data-tab="lib"', "כל הסרטים") + t(view === "trash", 'data-tab="trash"', trash.length ? `פח (${trash.length})` : "פח");
-  folders.forEach(f => { h += t(view === "lib" && currentFolder === f.id, `data-tab="folder" data-id="${f.id}"`, esc(f.name)); });
-  h += t(openGroup === "type" || autoSel.type.size > 0, 'data-tab="group" data-g="type"', "לפי סוג ▾");
-  h += t(openGroup === "genre" || autoSel.genre.size > 0, 'data-tab="group" data-g="genre"', "לפי סגנון ▾");
-  h += t(openGroup === "source" || autoSel.source.size > 0, 'data-tab="group" data-g="source"', "לפי מקור ▾");
-  h += t(openGroup === "lang" || autoSel.lang.size > 0, 'data-tab="group" data-g="lang"', "לפי שפה ▾");
-  $("tabsBar").innerHTML = h;
-  const sub = $("subTabs");
-  if (!openGroup) { sub.hidden = true; sub.innerHTML = ""; return; }
-  let chips = "";
-  if (openGroup === "lang") {
-    chips = AUTO_LANG.map(([k, l]) => t(autoSel.lang.has(k), `data-tab="auto" data-kind="lang" data-v="${k}"`, l)).join("");
-  } else if (openGroup === "type") {
-    chips = [["movie", "סרט"], ["tv", "סדרה"]].map(([k, l]) => t(autoSel.type.has(k), `data-tab="auto" data-kind="type" data-v="${k}"`, l)).join("");
-  } else {
-    const list = openGroup === "genre" ? genresPresent() : sourcesPresent();
-    chips = list.map(([v]) => t(autoSel[openGroup].has(v), `data-tab="auto" data-kind="${openGroup}" data-v="${esc(v)}"`, esc(v))).join("");
-    if (openGroup === "genre" && autoSel.genre.size >= 2) chips += t(false, 'data-tab="mode"', genreMode === "all" ? "התאמה: כל הסגנונות ⇄" : "התאמה: אחד מהם ⇄");
-  }
-  sub.hidden = false;
-  sub.innerHTML = chips || `<span class="empty">עוד אין כאן כלום.</span>`;
-}
-
-function renderAdv() {
-  const sel = (k, label, opts) => `<label>${label}<select data-k="${k}">${opts.map(([v, tx]) => `<option value="${esc(v)}"${adv[k] === v ? " selected" : ""}>${esc(tx)}</option>`).join("")}</select></label>`;
-  $("advPanel").innerHTML =
-    sel("type", "סוג", [["", "הכול"], ["movie", "סרט"], ["tv", "סדרה"]]) +
-    `<div style="grid-column:1/-1"><span style="font-size:.8rem;color:var(--muted)">סגנונות (אפשר כמה)</span><div class="subtabs" style="padding:4px 0;flex-wrap:wrap;margin:0">${genresPresent().map(([g]) => `<button type="button" class="tab${adv.genre.includes(g) ? " on" : ""}" data-advg="${esc(g)}">${esc(g)}</button>`).join("")}</div></div>` +
-    `<label>משנה<input data-k="from" type="number" inputmode="numeric" min="1900" max="2100" value="${esc(adv.from)}"></label>` +
-    `<label>עד שנה<input data-k="to" type="number" inputmode="numeric" min="1900" max="2100" value="${esc(adv.to)}"></label>` +
-    sel("source", "מקור", [["", "הכול"], ...sourcesPresent().map(([x]) => [x, x])]) +
-    sel("where", "מיקום", [["", "הכול"], ["lib", "כל הסרטים"], ["trash", "הפח"], ...folders.map(f => ["f:" + f.id, f.name]), ...groups.map(g => ["g:" + g.id, g.name])]) +
-    sel("lang", "שפה וכתוביות", [["", "הכול"], ["orighe", "בעברית (שפת המקור)"], ["dubhe", "מדובב לעברית"], ["subhe", "כתוביות בעברית"], ["subother", "כתוביות בשפה אחרת"], ["none", "לא זוהו כתוביות או דיבוב"]]) +
-    `<button type="button" class="danger" data-reset="1">איפוס מסננים</button>`;
-}
-
-function render() {
-  if (currentFolder && !folders.find(f => f.id === currentFolder)) currentFolder = null;
-  if (currentGroup && !groups.find(g => g.id === currentGroup)) currentGroup = null;
-  renderTabs();
-  const searching = searchActive();
-  $("advBtn").classList.toggle("on", advActive());
-  $("fab").hidden = selecting;
-  if (selecting) $("fabMenu").hidden = true;
-  if (searching) renderSearch(); else if (view === "trash") renderTrash(); else renderLib();
-  renderSelBar();
-}
-
-function arm(key) {
-  armed = key; render();
-  setTimeout(() => { if (armed === key) { armed = null; render(); } }, 4000);
-}
-
-const resetNav = () => { $("searchQ").value = ""; resetAdv(); armed = null; selecting = false; naming = false; nameDraft = ""; selected.clear(); };
-$("tabsBar").addEventListener("click", e => {
-  const b = e.target.closest("[data-tab]");
-  if (!b) return;
-  const k = b.dataset.tab;
-  if (k === "group") { openGroup = openGroup === b.dataset.g ? null : b.dataset.g; renderTabs(); return; }
-  resetNav();
-  autoSel = emptyAuto(); currentGroup = null;
-  if (k === "lib") { view = "lib"; currentFolder = null; openGroup = null; }
-  else if (k === "trash") { view = "trash"; currentFolder = null; openGroup = null; }
-  else if (k === "folder") { view = "lib"; currentFolder = b.dataset.id; openGroup = null; }
-  render();
-});
-$("subTabs").addEventListener("click", e => {
-  const b = e.target.closest("[data-tab]");
-  if (!b) return;
-  if (b.dataset.tab === "mode") { genreMode = genreMode === "all" ? "any" : "all"; render(); return; }
-  if (b.dataset.tab !== "auto") return;
-  resetNav();
-  view = "lib"; currentFolder = null; currentGroup = null;
-  const set = autoSel[b.dataset.kind], v = b.dataset.v;
-  if (set.has(v)) set.delete(v); else set.add(v);
-  render();
-});
-function createEmptyFolder() {
-  const name = $("newFolderName").value.trim();
-  if (!name) { setStatus("כתוב שם לתיקייה."); return; }
-  if (folders.some(f => f.name === name)) { setStatus("כבר יש תיקייה בשם הזה."); return; }
-  const f = { id: newUid(), name };
-  folders.push(f); saveFolders();
-  $("newFolderName").value = ""; $("newFolderRow").hidden = true;
-  resetNav(); autoSel = emptyAuto(); currentGroup = null; view = "lib"; currentFolder = f.id;
-  render();
-  setStatus(`נוצרה התיקייה "${name}".`);
-}
-$("newFolderOk").addEventListener("click", createEmptyFolder);
-$("newFolderCancel").addEventListener("click", () => { $("newFolderRow").hidden = true; });
-$("newFolderName").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); createEmptyFolder(); } });
-
-$("advBtn").addEventListener("click", () => {
-  advOpen = !advOpen;
-  $("advPanel").hidden = !advOpen;
-  $("advBtn").setAttribute("aria-expanded", String(advOpen));
-  if (advOpen) renderAdv();
-});
-["input", "change"].forEach(ev => $("advPanel").addEventListener(ev, e => {
-  const k = e.target.dataset && e.target.dataset.k;
-  if (!k) return;
-  adv[k] = e.target.value;
-  selecting = false; naming = false; selected.clear(); armed = null;
-  render();
-}));
-$("advPanel").addEventListener("click", e => {
-  const g = e.target.closest("[data-advg]");
-  if (g) { const v = g.dataset.advg; adv.genre = adv.genre.includes(v) ? adv.genre.filter(x => x !== v) : [...adv.genre, v]; selecting = false; naming = false; selected.clear(); renderAdv(); render(); return; }
-  if (e.target.closest("[data-reset]")) { resetAdv(); render(); }
-});
-
-// Older cards get their genres (and normalized links) filled in quietly in the background
-async function backfillMeta() {
-  let changed = false;
-  items.forEach(m => { if (!m.links) { m.links = linksOf(m); changed = true; } });
-  let n = 0;
-  for (const m of items.filter(x => !x.genres || (x.type === "movie" && x.collection === undefined))) {
-    try {
-      const d = await tmdb(`/${m.type}/${m.id}`, { language: "he-IL" });
-      m.genres = (d.genres || []).map(g => g.name);
-      m.collection = d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name } : null;
-      if (!m.lang) m.lang = { dub: "", subs: [], hard: false, side: false, audio: "", orig: d.original_language || "", unknown: true };
-      changed = true;
-      if (++n % 5 === 0) { save(); render(); }
-    } catch (e) { break; }
-    await new Promise(r => setTimeout(r, 200));
-  }
-  syncCollections();
-  if (changed) { save(); render(); }
-}
-
-// the ☰ button at the bottom: choose movies, or make a new folder
-async function backfillLinks() {
-  let n = 0, changed = false;
-  for (const m of items) {
-    if (!m.links) m.links = linksOf(m);
-    for (const l of m.links) {
-      if (l.lang || n >= 40) continue;
-      if (m.links.length === 1 && m.type === "movie" && m.lang) { l.lang = m.lang; changed = true; continue; }
-      n++;
-      try {
-        const u = new URL(l.url);
-        const raw = (await getRawTitles(u)).join(" ");
-        const ev = await getEvidence(u);
-        l.lang = buildLang(raw, ev, { original_language: m.lang && m.lang.orig });
-        if (!raw) l.lang.unknown = true;
-        Object.assign(l, epInfo(raw, m.type === "tv"));
-        changed = true;
-      } catch (e) {}
-      await new Promise(r => setTimeout(r, 300));
-    }
-  }
-  if (changed) { save(); render(); }
-}
-function openNewFolderRow() { $("newFolderRow").hidden = false; $("newFolderName").focus(); $("newFolderRow").scrollIntoView({ block: "center", behavior: "smooth" }); }
-$("fab").addEventListener("click", () => {
-  const open = $("fabMenu").hidden;
-  $("fabMenu").hidden = !open;
-  $("fab").setAttribute("aria-expanded", String(open));
-});
-$("fabMenu").addEventListener("click", e => {
-  const b = e.target.closest("[data-fab]");
-  if (!b) return;
-  $("fabMenu").hidden = true;
-  $("fab").setAttribute("aria-expanded", "false");
-  if (b.dataset.fab === "select") {
-    if (searchActive()) { $("searchQ").value = ""; resetAdv(); }
-    view = "lib"; selecting = true; render();
-    setStatus("לחץ על סרטים כדי לסמן אותם.");
-  } else openNewFolderRow();
-});
-document.addEventListener("click", e => { if (!e.target.closest("#fab, #fabMenu")) { $("fabMenu").hidden = true; $("fab").setAttribute("aria-expanded", "false"); } });
-$("selBar").addEventListener("click", e => {
-  const b = e.target.closest("[data-sel]");
-  if (!b || b.disabled) return;
-  const a = b.dataset.sel;
-  if (a === "all") { visibleItems().forEach(m => selected.add(m.uid)); render(); }
-  else if (a === "exit") exitSelect();
-  else if (a === "newfolder") { naming = true; nameDraft = ""; renderSelBar(); const el = $("folderName"); if (el) el.focus(); }
-  else if (a === "cancelname") { naming = false; renderSelBar(); }
-  else if (a === "create") createFolderFromSelection();
-  else if (a === "trash") trashSelected();
-});
-$("selBar").addEventListener("change", e => { if ((e.target.id === "moveSel" || e.target.id === "moveSel2") && e.target.value) moveSelected(e.target.value, e.target.id === "moveSel2" ? "move" : "copy"); });
-$("selBar").addEventListener("input", e => { if (e.target.id === "folderName") nameDraft = e.target.value; });
-$("selBar").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "folderName") { e.preventDefault(); createFolderFromSelection(); } });
-
-function fillTrailer(m, box) {
-  if (!m.trailer) { box.innerHTML = `<p class="none">אין טריילר זמין לסרט הזה.</p>`; return; }
-  const key = encodeURIComponent(m.trailer);
-  const watch = `https://www.youtube.com/watch?v=${key}`;
-  // YouTube refuses to play embedded videos (error 153) on pages that are not served from a real https address
-  if (!/^https?:$/.test(location.protocol)) {
-    box.innerHTML = `<a href="${watch}" target="_blank" rel="noopener noreferrer"><img src="https://img.youtube.com/vi/${key}/hqdefault.jpg" alt="טריילר: ${esc(m.title)}" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px"></a>
-      <p class="none">הדף נפתח מקובץ במכשיר, ולכן יוטיוב לא מאפשר להפעיל את הטריילר כאן. אחרי שהאתר יועלה לכתובת אמיתית הוא יתנגן בתוך הדף. בינתיים אפשר ללחוץ על התמונה ולצפות ביוטיוב.</p>`;
-    return;
-  }
-  box.innerHTML = `<iframe src="https://www.youtube.com/embed/${key}?rel=0" title="טריילר: ${esc(m.title)}" allow="accelerometer; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe>
-    <p><a class="linkbtn" href="${watch}" target="_blank" rel="noopener noreferrer">לא נטען? פתיחה ביוטיוב</a></p>`;
-}
-
-$("grid").addEventListener("click", async e => {
-  if (swallowClick) return;
-  const go = e.target.closest("[data-go]");
-  if (go) { goTo(go.dataset.go, go.dataset.ref); return; }
-  const actEl = e.target.closest("[data-act]");
-  if (actEl) {
-    const act = actEl.dataset.act, i = +actEl.dataset.i;
-    if (act === "restore") {
-      const [m] = trash.splice(i, 1); delete m.deletedAt;
-      m.folderIds = (m.folderIds || []).filter(id => folders.some(f => f.id === id));
-      if (m.groupId && !groups.some(g => g.id === m.groupId)) delete m.groupId;
-      items.unshift(m); save(); saveTrash(); armed = null; render();
-      setStatus(`"${m.title}" שוחזר לספרייה.`);
-    } else if (act === "purge") {
-      if (armed === "purge" + i) { trash.splice(i, 1); saveTrash(); armed = null; render(); setStatus("נמחק לצמיתות."); }
-      else arm("purge" + i);
-    } else if (act === "back") {
-      { const pg = groups.find(x => x.id === currentGroup); currentFolder = null; currentGroup = (pg && pg.parentId) || null; armed = null; selected.clear(); render(); }
-    } else if (act === "delfolder") {
-      if (armed === "delfolder") {
-        const f = folders.find(x => x.id === currentFolder);
-        [...items, ...trash].forEach(m => { m.folderIds = (m.folderIds || []).filter(x => x !== currentFolder); });
-        folders = folders.filter(x => x.id !== currentFolder);
-        currentFolder = null; armed = null; save(); saveTrash(); saveFolders(); render();
-        setStatus(`התיקייה "${f ? f.name : ""}" נמחקה. הסרטים נשארו ב"כל הסרטים".`);
-      } else arm("delfolder");
-    } else if (act === "delgroup") {
-      if (armed === "delgroup") {
-        const g = groups.find(x => x.id === currentGroup);
-        items.forEach(m => { if (m.groupId === currentGroup) { if (g && g.parentId) m.groupId = g.parentId; else delete m.groupId; if (g && g.auto) m.noAutoGroup = true; } });
-        groups.forEach(x => { if (x.parentId === currentGroup) { if (g && g.parentId) x.parentId = g.parentId; else delete x.parentId; } });
-        groups = groups.filter(x => x.id !== currentGroup);
-        currentGroup = null; armed = null; save(); saveGroups(); render();
-        setStatus(`התיקייה "${g ? g.name : ""}" פורקה. הסרטים חזרו ל"כל הסרטים".`);
-      } else arm("delgroup");
-    } else if (act === "clearsearch") {
-      $("searchQ").value = ""; resetAdv(); render();
-    } else if (act === "clearauto") {
-      autoSel = emptyAuto(); render();
-    } else if (act === "empty") {
-      if (armed === "empty") { trash = []; saveTrash(); armed = null; render(); setStatus("הפח רוקן."); }
-      else arm("empty");
-    }
-    return;
-  }
-  if (view === "trash") return;
-  const gr = e.target.closest("[data-group]");
-  if (gr) {
-    if (!selecting) { currentGroup = gr.dataset.group; currentFolder = null; armed = null; render(); window.scrollTo({ top: 0 }); }
-    else { const gm = groupItems(gr.dataset.group), all = gm.every(m => selected.has(m.uid)); gm.forEach(m => { if (all) selected.delete(m.uid); else selected.add(m.uid); }); render(); }
-    return;
-  }
-  const c = e.target.closest(".card");
-  if (!c) return;
-  const i = +c.dataset.i, m = items[i];
-  if (selecting) {
-    if (selected.has(m.uid)) selected.delete(m.uid); else selected.add(m.uid);
-    render();
-    return;
-  }
-  await showMovieModal(i);
-});
-
-async function showMovieModal(i) {
-  const m = items[i];
-  const hasMore = shortSummary(m.overview) !== (m.overview || "").trim();
-  const ls = m.type === "tv" ? linksOf(m).slice().sort((a, b) => (a.season || 0) - (b.season || 0) || (a.ep || 0) - (b.ep || 0)) : linksOf(m);
-  const watchLinks = ls.length > 1
-    ? `<div class="linkrows">${ls.map((l, k) => `<div class="linkrow"><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${m.type === "tv" ? esc(epLabel(l, k)) : `לצפייה ב${esc(l.source)} (${k + 1})`}</a>${linkLangHTML(l)}<button type="button" class="linkx" data-rmlink="${k}">הסרת קישור</button></div>`).join("")}</div>`
-    : ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">לצפייה ב${esc(l.source)}</a>`).join("");
-  const lines = langLines(m);
-  $("modalBody").innerHTML = `
-    ${m.poster ? `<img src="${IMG}${m.poster}" alt="${esc(m.title)}">` : ""}
-    <div>
-      <h2>${esc(m.title)}</h2>
-      <p class="sub">${m.type === "tv" ? "סדרה" : "סרט"} ${m.year}</p>
-      ${(m.genres || []).length ? `<div class="tags">${m.genres.map(g => `<span class="tagchip">${esc(g)}</span>`).join("")}</div>` : ""}
-      ${m.tagline ? `<p class="tag">${esc(m.tagline)}</p>` : ""}
-      <p id="sum">${esc(shortSummary(m.overview))}</p>
-      ${hasMore ? `<button class="linkbtn" id="moreBtn">הצג תקציר מלא</button>` : ""}
-      ${m.translated ? `<p><small>התקציר תורגם אוטומטית.</small></p>` : ""}
-      ${lines.length && ls.length < 2 ? `<ul class="langs">${lines.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-      ${ls.length > 1 ? watchLinks : ""}
-      <div class="actions">
-        ${ls.length > 1 ? "" : watchLinks}
-        <button id="wrongBtn">לא הסרט הנכון?</button>
-        <button id="delBtn">העברה לפח</button>
-      </div>
-      ${m.note ? `<p class="credit">${esc(m.note)}</p>` : ""}
-      <p class="credit">המידע והתמונות מ-TMDB.</p>
-    </div>
-    <div class="trailer" id="trailerBox"><p class="none">טוען טריילר...</p></div>`;
-  $("modalBody").onclick = ev => {
-    const rb = ev.target.closest("[data-rmlink]");
-    if (!rb) return;
-    if (!rb.dataset.sure) {
-      rb.dataset.sure = "1"; rb.textContent = "בטוח? לחץ שוב";
-      setTimeout(() => { if (rb.isConnected) { delete rb.dataset.sure; rb.textContent = "הסרת קישור"; } }, 3000);
-      return;
-    }
-    const rest = ls.filter((_, j) => j !== +rb.dataset.rmlink);
-    m.links = rest; m.url = rest[0].url; m.source = rest[0].source;
-    save(); render();
-    setStatus("הקישור הוסר. הסרט נשאר בספרייה.");
-    showMovieModal(items.indexOf(m));
-  };
-  $("wrongBtn").onclick = async () => {
-    $("dlg").close();
-    setStatus("מחפש אפשרויות אחרות...");
-    try {
-      const q0 = m.query || m.title;
-      const found = await searchTitles(cleanTitle(q0) || q0, extractYear(q0), 14, true);
-      if (!found.length) { setStatus("לא נמצאו אפשרויות אחרות."); return; }
-      showPicker(found, new URL(m.url), i, m.query || m.title);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (err) { setStatus("החיפוש נכשל: " + err.message); }
-  };
-  $("delBtn").onclick = () => {
-    const [rm] = items.splice(i, 1); rm.deletedAt = Date.now(); trash.unshift(rm);
-    save(); saveTrash(); render(); $("dlg").close();
-    setStatus(`"${rm.title}" הועבר לפח. אפשר לשחזר אותו מלשונית "פח".`);
-  };
-  if (hasMore) {
-    let full = false;
-    $("moreBtn").onclick = () => {
-      full = !full;
-      $("sum").textContent = full ? m.overview : shortSummary(m.overview);
-      $("moreBtn").textContent = full ? "הצג תקציר קצר" : "הצג תקציר מלא";
-    };
-  }
-  if (!$("dlg").open) $("dlg").showModal();
-  const box = $("trailerBox");
-  if (m.trailer === undefined) {
-    try { m.trailer = await findTrailer(m.type, m.id, m.title, m.year); save(); } catch (err) { m.trailer = null; }
-  }
-  if ($("trailerBox") === box) fillTrailer(m, box);
-}
-
-$("closeBtn").addEventListener("click", () => $("dlg").close());
-$("dlg").addEventListener("click", e => { if (e.target === $("dlg")) $("dlg").close(); });
-$("dlg").addEventListener("close", () => { $("modalBody").innerHTML = ""; });
-
-// Long press on a movie: start selection mode with that movie already selected
-const cancelLP = () => { clearTimeout(lpTimer); lpTimer = null; };
-$("grid").addEventListener("pointerdown", e => {
-  if (view !== "lib" || selecting) return;
-  const c = e.target.closest("button.card[data-i]");
-  if (!c) return;
-  lpFired = false;
-  lpStart = { x: e.clientX, y: e.clientY };
-  cancelLP();
-  lpTimer = setTimeout(() => {
-    const m = items[+c.dataset.i];
-    if (!m) return;
-    lpFired = true;
-    selecting = true;
-    selected.add(m.uid);
-    try { if (navigator.vibrate) navigator.vibrate(30); } catch (err) {}
-    setStatus("מצב בחירה: לחץ על סרטים נוספים כדי לסמן אותם.");
-    render();
-  }, 500);
-});
-$("grid").addEventListener("pointermove", e => {
-  if (lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 10) cancelLP();
-});
-["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, () => {
-  cancelLP();
-  if (lpFired) { lpFired = false; swallowClick = true; setTimeout(() => { swallowClick = false; }, 400); }
-}, true));
-$("grid").addEventListener("contextmenu", e => { if (e.target.closest("button.card")) e.preventDefault(); });
-
-$("searchQ").addEventListener("input", () => { selecting = false; naming = false; nameDraft = ""; selected.clear(); armed = null; render(); });
-
-syncCollections();
-render();
-window.__appReady = true;
-setTimeout(backfillLinks, 1500);
-</script>
-</body>
-</html>
